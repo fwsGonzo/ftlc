@@ -753,6 +753,12 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     if (!rev_ || !indexed(i, &base)) return false;
                     continue;
                 case Op::Select:
+                    if (arch_info.arch == Arch::A64 && !f32 && !arms_.arm && i->ty == Ty::F64
+                        && !local[i->ops[0]] && (i->ops[0]->ty == Ty::I32 || i->ops[0]->ty == Ty::I64)
+                        && vec_or_invariant(i->ops[1]) && vec_or_invariant(i->ops[2])) {
+                        vec[i] = 1;
+                        continue;
+                    }
                     if (!arms_.arm || i->ty != Ty::F64 || i->ops[0] != (arms_.both ? arms_.both : arms_.cond)
                         || !vec_or_invariant(i->ops[1])
                         || !vec_or_invariant(i->ops[2]))
@@ -1156,6 +1162,8 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                         ? 0xDF | vop_w | vop_evex | vop_l512 | vop_d512 | vop_x512 | vop_y512
                         : 0x55 | (f32_ ? 3 << vop_prefix_shift : 0) | vop_l256 | vop_d256 | vop_x256 | vop_y256;
                     put(i, x);
+                } else if (arch_info.arch == Arch::A64 && i->op == Op::Select && !f32_ && !arms_.arm) {
+                    put(i, vb.make(Op::Select, Ty::V2F64, {i->ops[0], get(i->ops[1]), get(i->ops[2])}));
                 } else if (arch_info.arch == Arch::A64 && (i->op == Op::FAbs || i->op == Op::FNeg)) {
                     put(i, vec(v, i->op, {get(i->ops[0])}));
                 } else if (i->op == Op::FNeg) {
