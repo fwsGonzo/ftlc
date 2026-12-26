@@ -5984,6 +5984,11 @@ bool Parser::primary_args_written(const TemplateDef* def) const {
 }
 
 bool Parser::same_args_tokens(const TemplateDef* a, const TemplateDef* b) const {
+    if (!const_cast<Parser*>(this)->same_requires_tokens(a->head_req_pos, b->head_req_pos, a, b)) return false;
+    for (usize i = 0; i < a->params.size() && i < b->params.size(); ++i) {
+        usize x = a->params[i].constraint_pos, y = b->params[i].constraint_pos;
+        if (!x != !y || (x && toks_[x].sym != toks_[y].sym)) return false;
+    }
     return same_args_tokens_at(a->args_pos, a, b->args_pos, b);
 }
 
