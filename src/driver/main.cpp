@@ -1880,6 +1880,7 @@ struct Unit {
     bool strict_std = false;
     bool cxx26 = false;
     bool no_warnings = false;
+    bool no_char8 = false;
     LinkFlags link;
     bool summarized = false;
     bool member = false;
@@ -2085,8 +2086,9 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
                                                     : asm_main_lines(asm_preprocess(opt, path, u.src, true), path));
     if (opt.strict_ansi & (u.cxx ? 2 : 1)) u.predefs.insert(0, "#define __STRICT_ANSI__ 1\n");
     // (An object keeps its source: the link must read it as it was compiled.)
-    if (u.cxx && !opt.link.exceptions) u.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
     if (u.cxx && !opt.link.rtti) u.predefs.insert(0, "#undef __cpp_rtti\n#undef __GXX_RTTI\n");
+    // (An object keeps its source: the link must read it as it was compiled.)
+    if (u.cxx && Ftl::lex_options.no_char8) u.no_char8 = true, u.predefs.insert(0, "#undef __cpp_char8_t\n#undef __cpp_lib_char8_t\n");
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
     u.strict_std = opt.strict_std;
@@ -2114,6 +2116,7 @@ String serialize_unit(const Unit& u) {
     put_field(out, "strict", u.strict_std ? "1" : "0");
     if (u.no_warnings) put_field(out, "nowarn", "1");
     if (u.cxx26) put_field(out, "cxx26", "1");
+    if (u.no_char8) put_field(out, "nochar8", "1");
     if (u.contracts) put_field(out, "contracts", std::to_string(u.contracts));
     for (const LinkFlagField& f : link_flag_fields)
         if (u.link.*f.flag != LinkFlags{}.*f.flag) put_field(out, f.key, u.link.*f.flag != f.inverted ? "1" : "0");
@@ -2154,6 +2157,7 @@ bool deserialize_unit(StringView in, Unit& u) {
         else if (key == "strict") u.strict_std = v == "1";
         else if (key == "nowarn") u.no_warnings = v == "1";
         else if (key == "cxx26") u.cxx26 = v == "1";
+        else if (key == "nochar8") u.no_char8 = v == "1";
         else if (key == "contracts") u.contracts = u8(std::atoi(v.c_str()));
         else if (auto f = std::ranges::find(link_flag_fields, key, &LinkFlagField::key); f != std::end(link_flag_fields))
             u.link.*f->flag = (v == "1") != f->inverted;
@@ -2929,7 +2933,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     bool cxx = false;
     bool mixed = false;
     bool deferred = false;
-    Vec<u8> unit_langs, unit_common, unit_contracts;
+    Vec<u8> unit_langs, unit_common, unit_contracts, unit_no_char8;
     String main_text;
     bool hygiene = false;
     bool every_header = false;
@@ -2967,6 +2971,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
+            unit_no_char8.push_back(u.no_char8);
             cxx |= u.cxx;
             opt.opt_level = max(opt.opt_level, u.opt_level);
             opt.isa |= pragma_program_isa(u.src, u.isa);
@@ -3067,6 +3072,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::gnu89_inline = opt.gnu89_inline;
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
+    Ftl::unit_no_char8 = unit_no_char8.empty() ? nullptr : &unit_no_char8;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
 
