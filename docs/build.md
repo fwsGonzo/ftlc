@@ -30,8 +30,8 @@ compiler with GCC 14 or later: `g++ -std=c++23 -O0 -w -Isrc -Ibuild/gen src/unit
 
 ## Other targets
 
-Targets: `x64-linux`, `a64-linux`, `a64-macos`, `x64-windows`, `wasm64-wasi`, `wasm32-wasi`. For example
-`a64-linux`:
+Targets: `x64-linux`, `a64-linux`, `riscv64-rva23-linux`, `a64-macos`, `x64-windows`, `wasm64-wasi`,
+`wasm32-wasi`. For example `a64-linux`:
 
 ```sh
 defines="-DFTL_ARCH_A64 -DFTL_OS_LINUX"; target=a64-linux; gen=build/gen/$target
@@ -43,7 +43,9 @@ mkdir -p build/$target
 build/cross-$target $flags $defines -fsigned-char -Isrc -I$gen src/unity.cpp -o build/$target/ftlc   # runs there
 ```
 
-`-fsigned-char` is needed for a compiler that runs on arm64 Linux: `build/a64-linux/ftlc` is `ftlc-a64-linux` of
+For `target=riscv64-rva23-linux` the defines are `-DFTL_ARCH_RISCV64 -DFTL_OS_LINUX`.
+
+`-fsigned-char` is needed for a compiler that runs on arm64 or RISC-V Linux: `build/a64-linux/ftlc` is `ftlc-a64-linux` of
 `checksums.txt`. With `target=a64-macos` (`-DFTL_ARCH_A64 -DFTL_OS_MACOS`, no `-fsigned-char`),
 `build/a64-macos/ftlc` is `ftlc-a64-macos` of `checksums.txt`. The other cross compilers take
 `-DFTL_ARCH_X64 -DFTL_OS_WINDOWS` (`x64-windows`), `-DFTL_ARCH_WASM64 -DFTL_OS_WASI` (`wasm64-wasi`) and

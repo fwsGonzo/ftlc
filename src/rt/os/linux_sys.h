@@ -9,6 +9,10 @@
 #define __FTL_NR_ARCH(x64, a64) a64
 #define __FTL_STAT_MODE_WORD 4
 #define __FTL_O_DIRECTORY 040000
+#elif defined(__riscv)
+#define __FTL_NR_ARCH(x64, a64) a64
+#define __FTL_STAT_MODE_WORD 4
+#define __FTL_O_DIRECTORY 0200000
 #else
 #error "FTLC runtime: no system-call table for this architecture"
 #endif

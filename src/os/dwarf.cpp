@@ -85,7 +85,9 @@ String line_program(const LinkImage& img, u64 text, Files& files) {
 
 String frame_section(const LinkImage& img, u64 text) {
     String out;
-    constexpr u8 dw_rsp = 7, dw_ra = 16;
+    // At a call, x86-64 has the return address on the stack, RISC-V in ra.
+    constexpr bool riscv = arch_info.arch == Arch::Riscv64;
+    constexpr u8 dw_sp = riscv ? 2 : 7, dw_ra = riscv ? 1 : 16, entry_off = riscv ? 0 : 8;
     put_le<u32>(out, 0);
     put_le<u32>(out, 0xffffffff);
     out += '\x01';
@@ -93,8 +95,8 @@ String frame_section(const LinkImage& img, u64 text) {
     put_uleb(out, 1);
     put_sleb(out, -8);
     out += char(dw_ra);
-    out += '\x0c', put_uleb(out, dw_rsp), put_uleb(out, 8);
-    out += char(0x80 | dw_ra), put_uleb(out, 1);
+    out += '\x0c', put_uleb(out, dw_sp), put_uleb(out, entry_off);
+    if (!riscv) out += char(0x80 | dw_ra), put_uleb(out, 1);
     while (out.size() % 8) out += '\0';
     patch_le<u32>(out, 0, u32(out.size() - 4));
     for (const FuncDebug& d : img.funcs) {
@@ -105,7 +107,7 @@ String frame_section(const LinkImage& img, u64 text) {
         put_le<u64>(out, text + d.start);
         put_le<u64>(out, d.end - d.start);
         if (d.outermost) out += '\x07', put_uleb(out, dw_ra);
-        CfiRow cur{d.start, 8, dw_rsp, 0};
+        CfiRow cur{d.start, entry_off, dw_sp, 0};
         for (const CfiRow& r : d.cfi) {
             if (r.at >= d.end) break;
             if (r.at != cur.at) {
@@ -312,7 +314,9 @@ String info_section(const LinkImage& img, u64 text, Files& files, const IR::Modu
             ref(vars[k].type);
             usize len_at = o.size();
             i32 r = vars[k].round;
-            o += '\0', o += '\x91', put_sleb(o, d.var_off[k] + (r ? r - 1 : 0));
+            i32 off = d.var_off[k] + (r ? r - 1 : 0);
+            o += '\0', o += '\x91', put_sleb(o, d.align ? -d.frame : off);
+            if (d.align) o += '\x11', put_sleb(o, -d.align), o += "\x1a\x23", put_uleb(o, u64(off));
             if (vars[k].indirect) o += '\x06';
             if (r) {
                 o += '\x11', put_sleb(o, -r);

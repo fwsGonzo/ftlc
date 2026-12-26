@@ -112,7 +112,7 @@ void __ftl_pcond_notify(int* c, int all) {
 }
 int __ftl_wait_seq[64][2];
 int* __ftl_wait_slot(const volatile void* p) { return __ftl_wait_seq[((unsigned long)p >> 4) & 63]; }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
 #define __FTL_WAIT_LOAD(T, p) ((T)__builtin_ftl_asm(11 | sizeof(T) << 8, 0, (p)))
 #else
 #define __FTL_WAIT_LOAD(T, p) (*(volatile T*)(p))

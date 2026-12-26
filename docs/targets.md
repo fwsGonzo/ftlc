@@ -4,6 +4,7 @@
 |---|---|---|
 | x86-64 Linux | stable; the released binary | [x64-linux](targets/x64-linux.md) |
 | arm64 Linux | experimental; a released binary | [a64-linux](targets/a64-linux.md) |
+| RISC-V Linux (RVA23) | experimental; built from `src/` | [riscv64-rva23-linux](targets/riscv64-rva23-linux.md) |
 | macOS (Apple silicon) | experimental; a released binary | [a64-macos](targets/a64-macos.md) |
 | Windows (x64) | experimental; a released binary | [x64-windows](targets/x64-windows.md) |
 | WebAssembly (WASI) | experimental; built from `src/` | [wasm](targets/wasm.md) |

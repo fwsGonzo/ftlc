@@ -49,8 +49,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - At `-O1` and above the default rounding mode is assumed, and constant operations are folded without raising
   their floating-point flags (`#pragma STDC FENV_ACCESS ON` is ignored).
 - `_Float16` and `__bf16` are experimental: computed in `float`, rounded when stored.
-- On arm64, macOS and WebAssembly `long double` has `double`'s precision. On Windows it is the 80-bit type of
-  x86-64 Linux, in 16 bytes.
+- On arm64, RISC-V, macOS and WebAssembly `long double` has `double`'s precision. On Windows it is the 80-bit type
+  of x86-64 Linux, in 16 bytes.
 - `long double _Complex` is `double _Complex`.
 - A bit-field wider than `int` keeps its declared type in arithmetic, as in Clang.
 

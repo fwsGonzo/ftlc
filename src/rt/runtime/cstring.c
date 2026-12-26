@@ -1349,6 +1349,8 @@ void* bsearch(const void* key, const void* base, unsigned long n, unsigned long 
 }
 #if defined(__aarch64__)
 typedef long jmp_buf[24];
+#elif defined(__riscv)
+typedef long jmp_buf[28];
 #else
 typedef long jmp_buf[10];
 #endif
@@ -1477,7 +1479,11 @@ void abort(void) {
   unsigned long m = 1UL << 5;
   __builtin_syscall(__FTL_NR_rt_sigprocmask, 1, (long)&m, 0, 8);
   raise(6);
+#if defined(__riscv)
+  unsigned long k[4] = {0, 0, 0, 0};
+#else
   unsigned long k[4] = {0, 0x04000000UL, (unsigned long)__ftl_sig_tramp(1), 0};
+#endif
   __builtin_syscall(__FTL_NR_rt_sigaction, 6, (long)k, 0, 8);
   raise(6);
   __builtin_syscall(__FTL_NR_exit_group, 134);

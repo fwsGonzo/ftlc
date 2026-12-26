@@ -175,7 +175,8 @@ inline int main(int argc, char** argv) {
     utsname u{};
     uname(&u);
     StringView machine = u.machine, system = u.sysname;
-    String host = String(machine == "x86_64" ? "x64" : machine == "aarch64" || machine == "arm64" ? "a64" : machine)
+    String host = String(machine == "x86_64" ? "x64" : machine == "aarch64" || machine == "arm64" ? "a64"
+                         : machine == "riscv64" ? "riscv64-rva23" : machine)
                   + "-" + (system == "Linux" ? "linux" : system == "Darwin" ? "macos" : String(system));
     if (host != target_name())
         return fail("this ftlc compiles for %s but runs on %s: see https://rysana.com/ftlc", target_name(), host);

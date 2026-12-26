@@ -8848,7 +8848,7 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
     if (Expr* t = flush_temps(tm)) c = comma(c, t);
     Stmt* s = mk_stmt(StmtKind::If, loc);
     Expr* seen = var_ref(guard, loc);
-    if (arch_info.arch == Arch::A64 && !tls)
+    if (target_weakly_ordered && !tls)
         seen = asm_expr(AsmOp::AtomicLoad, 8, {int_lit(0, long_type), cast(addr_of(seen), long_type)}, loc);
     s->expr = bin(tls ? ExprKind::Eq : ExprKind::Le, int_type, seen, int_lit(0, long_type));
     if (tls) {

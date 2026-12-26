@@ -255,10 +255,18 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"__NR_getcpu", 309}, {"SYS_waitid", 247}, {"__NR_waitid", 247}, {"SYS_pidfd_send_signal", 424},
     {"__NR_pidfd_send_signal", 424}, {"__NR_clone", 56}, {"__NR_futex", 202},
     {"SYS_perf_event_open", 298}, {"__NR_perf_event_open", 298}, {"SYS_personality", 135}, {"__NR_personality", 135}};
-#elif defined(FTL_ARCH_A64)
-static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZERO", 2}, {"FE_OVERFLOW", 4},
-    {"FE_UNDERFLOW", 8}, {"FE_INEXACT", 16}, {"FE_ALL_EXCEPT", 31}, {"FE_TONEAREST", 0}, {"FE_DOWNWARD", 0x800000},
-    {"FE_UPWARD", 0x400000}, {"FE_TOWARDZERO", 0xc00000}, {"FP_ILOGB0", -2147483647}, {"FP_ILOGBNAN", 2147483647},
+#elif defined(FTL_ARCH_A64) || defined(FTL_ARCH_RISCV64)
+static constexpr HeaderInt arch_header_ints[] = {
+#if defined(FTL_ARCH_RISCV64)
+    {"FE_INEXACT", 1}, {"FE_UNDERFLOW", 2}, {"FE_OVERFLOW", 4}, {"FE_DIVBYZERO", 8}, {"FE_INVALID", 16},
+    {"FE_TOWARDZERO", 1}, {"FE_DOWNWARD", 2}, {"FE_UPWARD", 3},
+    {"O_DIRECTORY", 0200000}, {"O_NOFOLLOW", 0400000}, {"O_DIRECT", 040000}, {"O_TMPFILE", 020200000},
+#else
+    {"FE_INVALID", 1}, {"FE_DIVBYZERO", 2}, {"FE_OVERFLOW", 4}, {"FE_UNDERFLOW", 8}, {"FE_INEXACT", 16},
+    {"FE_DOWNWARD", 0x800000}, {"FE_UPWARD", 0x400000}, {"FE_TOWARDZERO", 0xc00000},
+    {"O_DIRECTORY", 040000}, {"O_NOFOLLOW", 0100000}, {"O_DIRECT", 0200000}, {"O_TMPFILE", 020040000},
+#endif
+    {"FE_ALL_EXCEPT", 31}, {"FE_TONEAREST", 0}, {"FP_ILOGB0", -2147483647}, {"FP_ILOGBNAN", 2147483647},
     {"SYS_read", 63}, {"SYS_write", 64}, {"SYS_close", 57}, {"SYS_fstat", 80}, {"SYS_lseek", 62}, {"SYS_mmap", 222},
     {"SYS_mprotect", 226}, {"SYS_munmap", 215}, {"SYS_brk", 214}, {"SYS_rt_sigaction", 134},
     {"SYS_rt_sigprocmask", 135}, {"SYS_ioctl", 29}, {"SYS_pread64", 67}, {"SYS_pwrite64", 68}, {"SYS_readv", 65},
@@ -276,13 +284,14 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_accept4", 242}, {"SYS_eventfd2", 19}, {"SYS_epoll_create1", 20}, {"SYS_pipe2", 59}, {"SYS_prlimit64", 261},
     {"SYS_getrandom", 278}, {"__NR_getrandom", 278}, {"SYS_memfd_create", 279}, {"SYS_statx", 291},
     {"SYS_io_uring_setup", 425}, {"SYS_io_uring_enter", 426}, {"SYS_io_uring_register", 427}, {"SYS_close_range", 436},
-    {"SYS_ioprio_set", 30}, {"SYS_ioprio_get", 31}, {"SYS_epoll_pwait2", 441}, {"O_DIRECTORY", 040000},
-    {"O_NOFOLLOW", 0100000}, {"O_DIRECT", 0200000}, {"SYS_pidfd_open", 434}, {"O_TMPFILE", 020040000},
+    {"SYS_ioprio_set", 30}, {"SYS_ioprio_get", 31}, {"SYS_epoll_pwait2", 441}, {"SYS_pidfd_open", 434},
     {"SYS_sched_setaffinity", 122}, {"__NR_sched_setaffinity", 122}, {"__NR_sched_getaffinity", 123},
     {"SYS_getcpu", 168}, {"__NR_getcpu", 168}, {"SYS_waitid", 95}, {"__NR_waitid", 95},
     {"SYS_pidfd_send_signal", 424}, {"__NR_pidfd_send_signal", 424}, {"__NR_clone", 220}, {"__NR_futex", 98},
     {"SYS_perf_event_open", 241}, {"__NR_perf_event_open", 241}, {"SYS_personality", 92}, {"__NR_personality", 92},
-#if defined(FTL_OS_MACOS)
+#if defined(FTL_ARCH_RISCV64)
+    {"MINSIGSTKSZ", 2048}, {"SIGSTKSZ", 8192}};
+#elif defined(FTL_OS_MACOS)
     {"MINSIGSTKSZ", 32768}, {"SIGSTKSZ", 131072}};
 #else
     {"MINSIGSTKSZ", 5120}, {"SIGSTKSZ", 16384}};

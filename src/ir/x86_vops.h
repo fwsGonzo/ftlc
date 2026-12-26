@@ -51,6 +51,14 @@ constexpr i64 x86_vop_pblendvb_xmm = 0x4C | (2 << vop_map_shift) | vop_is4 | vop
 }
 [[nodiscard]] constexpr i64 x86_vop_blendv_xmm(bool f64) { return (f64 ? 0x4B : 0x4A) | (2 << vop_map_shift) | vop_is4 | vop_vex; }
 [[nodiscard]] constexpr i64 x86_vop_logic_xmm(bool f64, int op) { return (0x54 + op) | ((f64 ? 0 : 3) << vop_prefix_shift); }
+// Forms the vectorizers make for RVV: a shift of the whole vector right by bytes, where what comes in at the top is
+// unspecified, and the low bytes or 16-bit halves of 32-bit lanes, packed.
+[[nodiscard]] constexpr i64 x86_vop_psrldq(int bytes) {
+    return 0x73 | vop_ext_form | vop_has_imm | i64{3} << vop_ext_shift | i64(bytes) << vop_imm_shift;
+}
+[[nodiscard]] constexpr i64 x86_vop_pmovd(bool to_bytes) {
+    return (to_bytes ? 0x31 : 0x33) | 1 << vop_map_shift | 2 << vop_prefix_shift | vop_unary;
+}
 constexpr i64 x86_vop_low128 = 0x6F | vop_unary | vop_vex | vop_x256;
 constexpr i64 x86_vop_high128 =
     0x39 | (2 << vop_map_shift) | vop_l256 | vop_rev | vop_has_imm | (1 << vop_imm_shift) | vop_unary | vop_vex

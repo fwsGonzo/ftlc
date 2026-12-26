@@ -668,7 +668,7 @@ void write_output_file(const char* path, InitList<StringView> parts, bool execut
     int err = put_all(fd);
     if (::close(fd) != 0 && !err) err = errno;
 #if defined(__linux__)
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
     constexpr long sys_renameat2 = 276;
 #else
     constexpr long sys_renameat2 = 316;

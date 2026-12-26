@@ -345,7 +345,7 @@ static u64 target_attr_isa_x64(StringView spec) {
 
 String target_triple() {
     const char* wasm = Ftl::target_ptr_size == 8 ? "wasm64" : "wasm32";
-    String arch = Ftl::per_arch<const char*>("x86_64", Ftl::target_os_macos ? "arm64" : "aarch64", wasm);
+    String arch = Ftl::per_arch<const char*>("x86_64", Ftl::target_os_macos ? "arm64" : "aarch64", "riscv64", wasm);
     const char* os = Ftl::target_os_linux ? "-linux-gnu" : Ftl::target_os_macos ? "-apple-darwin" : "-wasi";
     return arch + (Ftl::target_os_windows ? "-w64-mingw32" : os);
 }
@@ -386,6 +386,8 @@ void list_plugins() {
 constexpr bool cross_compiler = !(Ftl::target_is_x64 && Ftl::target_runs_here);
 #elif defined(__aarch64__)
 constexpr bool cross_compiler = !(Ftl::arch_info.arch == Ftl::Arch::A64 && Ftl::target_runs_here);
+#elif defined(__riscv)
+constexpr bool cross_compiler = !(Ftl::arch_info.arch == Ftl::Arch::Riscv64 && Ftl::target_runs_here);
 #else
 constexpr bool cross_compiler = true;
 #endif
@@ -523,6 +525,8 @@ String target_topic() {
         "-fx87-long-double\tlong double is the x87 80-bit type\n",
         "-march=<cpu>\taccepted and ignored: the code is for ARMv8.1\n"
         "\twith LSE atomics\n",
+        "-march=<isa>\taccepted and ignored: the code is for the RVA23\n"
+        "\tprofile (with the V extension)\n",
         String("-mexec-model=reactor\tbuild a module without main: the host calls\n"
                "\t_initialize, then the exports\n"
                "-Wl,--max-memory=<bytes>\tthe most memory the module may grow to\n"
@@ -538,6 +542,7 @@ String target_topic() {
          "@Targets\n"
          "x86-64 Linux\tftlc (stable)\n"
          "arm64 Linux\tftlc-a64-linux (experimental)\n"
+         "RISC-V Linux\tftlc-riscv64-rva23-linux (experimental)\n"
          "arm64 macOS\tftlc-a64-macos (experimental)\n"
          "x86-64 Windows\tftlc-x64-windows (experimental)\n"
          "WebAssembly\tftlc-wasm64-wasi, ftlc-wasm32-wasi (experimental)\n";
@@ -640,6 +645,7 @@ String help_lines(StringView text, bool c) {
     const char* what = Ftl::target_is_x64 && Ftl::target_os_linux ? "a C and C++ compiler"
                        : Ftl::target_os_windows                   ? "a C and C++ compiler for Windows x64 (experimental)"
                        : Ftl::target_os_macos                     ? "a C and C++ compiler for arm64 macOS (experimental)"
+                       : Ftl::arch_info.arch == Ftl::Arch::Riscv64 ? "a C and C++ compiler for RISC-V Linux (experimental)"
                        : Ftl::target_os_unix                      ? "a C and C++ compiler for arm64 Linux (experimental)"
                                                                   : "a C and C++ compiler for WebAssembly (experimental)";
     const char* exe = Ftl::target_os_windows ? "a.exe" : "a.out";
@@ -1191,6 +1197,9 @@ Options parse_args(int argc, char** argv) {
         else if (Ftl::arch_info.arch == Ftl::Arch::A64
                  && (a.starts_with("-march=") || a.starts_with("-mcpu=") || a.ends_with("outline-atomics")))
             continue;
+        else if (Ftl::arch_info.arch == Ftl::Arch::Riscv64
+                 && (a.starts_with("-march=") || a.starts_with("-mcpu=") || a.starts_with("-mabi=") || a.starts_with("-mcmodel=")))
+            continue;
         else if (a.starts_with("-mprefer-vector-width="))
             o.zmm = a == "-mprefer-vector-width=512";
         else if (a.starts_with("-std=") && std_version(a.substr(5)) < 0)
@@ -1260,8 +1269,8 @@ Options parse_args(int argc, char** argv) {
         usize slash = in.rfind('/');
         StringView base = slash == StringView::npos ? in : in.substr(slash + 1);
         bool by_ext = o.input_langs[k] == Options::Lang::ByExtension;
-        if (!Ftl::target_is_x64 && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
-            Ftl::fatal("'%s': assembly source files are supported on x86-64 only (this ftlc targets %s)", o.inputs[k],
+        if (!Ftl::target_has_assembler && (o.input_langs[k] >= Options::Lang::Asm || (by_ext && asm_extension(base))))
+            Ftl::fatal("'%s': assembly source files are supported on x86-64 and RISC-V only (this ftlc targets %s)", o.inputs[k],
                        Ftl::target_name().c_str());
         if (by_ext && (base.ends_with(".so") || base.contains(".so.") || base.ends_with(".dylib")))
             Ftl::fatal("'%s': FTLC does not support shared libraries", o.inputs[k]);
