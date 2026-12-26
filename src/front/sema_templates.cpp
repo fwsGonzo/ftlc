@@ -1982,7 +1982,8 @@ bool Parser::var_template_spec(TemplateDef* td) {
             ++j;
         } while (d > 0);
         while (toks_[j].kind == Tok::LBrack) j = skip_group(toks_, j);
-        if (toks_[j].kind != Tok::Assign && toks_[j].kind != Tok::LBrace) return false;
+        bool declaration = member && td->params.empty() && toks_[j].kind == Tok::Semi;
+        if (!declaration && toks_[j].kind != Tok::Assign && toks_[j].kind != Tok::LBrace) return false;
         td->is_var = true;
         td->name = primary->name;
         td->args_pos = k + 1;
@@ -1990,6 +1991,11 @@ bool Parser::var_template_spec(TemplateDef* td) {
                 return p->pos < tu_start_ && !p->other_unit && p->params.size() == td->params.size() && same_args_tokens(p, td);
             })))
             add_partial(primary, td);
+        if (declaration) {
+            td->pos = pos_;
+            pos_ = j + 1;
+            return true;
+        }
         return var_template_body(td, j);
     }
 }

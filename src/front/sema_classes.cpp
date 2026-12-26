@@ -197,6 +197,26 @@ Expr* Parser::var_template_ref(TemplateDef* td, SrcLoc loc) {
     if (vtmpl_any_pending_ && var_init && !any_dependent(targs))
         if (auto it = var_tmpl_objects_.find(tkey("pending:")); it != var_tmpl_objects_.end())
             return var_ref(it->second, loc);
+    if (!var_init && unevaluated()) {
+        // A type query needs the declared type, even if the member has no definition.
+        Vec<TArg> args;
+        TemplateDef* spec = pick_partial(td, targs, args);
+        SavedState st = save();
+        push_floor_scope();
+        cur_ns_ = spec ? spec->ns : td->ns;
+        enter_class_scope(td->owner);
+        cur_class_ = td->owner;
+        Vec<Pair<u32, TArg>> b;
+        pair_params((spec ? spec : td)->params, spec ? args : targs, b);
+        bind_template_params(b);
+        pos_ = (spec ? spec : td)->pos;
+        auto ds = decl_spec();
+        Type* vt = Types::qual(ds.ty, spec_cv_);
+        while (accept(Tok::Star)) vt = ptr(vt);
+        pop_scope();
+        restore(st);
+        if (!ds.is_auto) return var_ref(new_var(0, vt), loc);
+    }
     if (!var_init) {
         vtmpl_any_pending_ = true;
         Var*& g = var_tmpl_objects_[tkey("pending:")];
