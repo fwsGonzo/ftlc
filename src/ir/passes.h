@@ -54,6 +54,7 @@ bool fold_fresh_local_loads(Function& f);
 bool eliminate_tail_recursion(Function& f);
 bool rotate_simple_loops(Function& f);
 bool unroll_v2f64_loops(Function& f);
+bool pair_splat_loads(Function& f);
 bool form_switches(Function& f);
 void lower_switches(Function& f, bool keep_dense = false);
 void realign_locals(Function& f);

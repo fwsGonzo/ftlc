@@ -655,7 +655,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
         uni_loads_.clear(), uni_bases_.clear();
         InstMap<u8> vec(f_), local(f_);
         for (Inst* i : b->insts) local[i] = 1;
-        unroll_ = unroll;
+        unroll_ = arch_info.arch == Arch::A64 && !f32 && !arms_.arm ? 4 : unroll;
         bool carried = false, rmw = false;
         for (Inst* i : b->insts) {
             carried |= i->op == Op::Phi && i != c.iv;
@@ -664,9 +664,10 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
         }
         if (rmw && !carried && arch_info.arch != Arch::A64) unroll_ = 1;
         set_lanes(f32);
-        bool short_trip = c.start->is_const() && c.bound->is_const() && const_span(c.start, c.bound) < steps_;
-        if (short_trip && unroll_ > 1) unroll_ = 1, set_lanes(f32);
-        if (short_trip && const_span(c.start, c.bound) < steps_) return false;
+        auto is_short = [&] { return c.start->is_const() && c.bound->is_const() && const_span(c.start, c.bound) < steps_; };
+        if (is_short() && unroll_ > 2) unroll_ = 2, set_lanes(f32);
+        if (is_short() && unroll_ > 1) unroll_ = 1, set_lanes(f32);
+        if (is_short()) return false;
         if (walk_ && c.next->ops[1]->imm != 1 << shift_) return false;
         rev_ = false;
         if (!walk_)
@@ -831,8 +832,13 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     }
                     vec[i] = 1;
                     continue;
+                case Op::FAbs:
+                    if (arch_info.arch != Arch::A64 || f32 || i->ty != Ty::F64 || !vec[i->ops[0]]) return false;
+                    vec[i] = 1;
+                    continue;
                 case Op::FNeg:
-                    if (!(wide_ || zmm_) || i->ty != Ty::F64 || !vec[i->ops[0]]) return false;
+                    if ((!(wide_ || zmm_) && (arch_info.arch != Arch::A64 || f32)) || i->ty != Ty::F64 || !vec[i->ops[0]])
+                        return false;
                     vec[i] = 1;
                     continue;
                 case Op::FAdd:
@@ -998,6 +1004,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
         Vec<Inst*> sacc, scur;
         for (const Sum& k : sums_) sacc.push_back(ib_.at_end(v).make(Op::Phi, Ty::F64, {k.phi->ops[c.pre_idx]}));
         scur = sacc;
+        Vec<Pair<Inst*, Inst*>> deferred_stores;   // (next to each other, they are paired)
         ValueMap splats;
         auto vec_of = [&](Inst* x) -> Inst* {
             if (Inst* sp = splats.find(x)) return sp;
@@ -1149,6 +1156,8 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                         ? 0xDF | vop_w | vop_evex | vop_l512 | vop_d512 | vop_x512 | vop_y512
                         : 0x55 | (f32_ ? 3 << vop_prefix_shift : 0) | vop_l256 | vop_d256 | vop_x256 | vop_y256;
                     put(i, x);
+                } else if (arch_info.arch == Arch::A64 && (i->op == Op::FAbs || i->op == Op::FNeg)) {
+                    put(i, vec(v, i->op, {get(i->ops[0])}));
                 } else if (i->op == Op::FNeg) {
                     Inst* nz = negative_zero();
                     Inst* x = vec(v, Op::VOp, {get(i->ops[0]), vec_of(nz)});
@@ -1158,7 +1167,9 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     put(i, x);
                 } else if (i->op == Op::Store) {
                     Inst* val = get(i->ops[1]);
-                    vb.store(vt_, addr_of(i->ops[0]), val);
+                    Inst* addr = addr_of(i->ops[0]);
+                    if (arch_info.arch == Arch::A64 && !arms_.arm && !rev_) deferred_stores.push_back({addr, val});
+                    else vb.store(vt_, addr, val);
                 }
             }
             for (usize k = 0; k < counts_.size(); ++k) {
@@ -1194,6 +1205,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                 }
             }
         }
+        for (auto [addr, val] : deferred_stores) vb.store(vt_, addr, val);
         for (usize k = 0; k < sums_.size(); ++k) add_operand(sacc[k], scur[k]);
         Inst* jv2 = vector_latch(f_, c, g, v, m, jv, walk_ ? steps_ << shift_ : steps_, c.bound, steps_ - 1, walk_);
         Vec<Inst*> upd, folded;
