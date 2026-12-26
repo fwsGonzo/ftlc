@@ -4564,6 +4564,18 @@ Expr* Parser::primary_full() {
                       view_args_end_ == pos_ ? view_args_ : b->kind == ExprKind::Call ? b->args() : Vec<Expr*>{},
                       loc);
         if (b) return b;
+        // Do not discard the block-scope non-template overload when no imported template can accept the arguments.
+        if (lib_hides && lib_using(id.sym) && e->kind == EntryKind::Func) {
+            const Entry* l = lookup_q(qual_std, id.sym);
+            if (l && l->kind == EntryKind::Template) {
+                auto args = trial();
+                lib_hides = false;
+                for (TemplateDef* t = static_cast<TemplateDef*>(l->p); t && !lib_hides; t = t->next) {
+                    Vec<TArg> out;
+                    lib_hides = softly([&] { return deduce(t, args, out); });
+                }
+            }
+        }
         if (lib_hides) e_copy = *lookup_q(qual_std, id.sym);
         if (lib_hides && e->kind == EntryKind::Template)
             if (Expr* r = hooked_call(id.sym, qualified, adl, loc)) return r;
