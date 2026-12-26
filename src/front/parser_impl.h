@@ -3156,6 +3156,7 @@ class Parser {
         Vec<u32> lines;
         bool indirect = false;
         bool own_labels = false;
+        String section;
         UnorderedMap<String, Pair<Var*, usize>> data;
         struct DataRef {
             Var* in;

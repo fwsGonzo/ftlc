@@ -996,9 +996,14 @@ void Parser::define_asm_functions() {
         constexpr bool riscv = arch_info.arch == Arch::Riscv64;
         lx_.strings.emplace_back(riscv ? "\x6F\0\0\0" : "\xE9\0\0\0\0", riscv ? 4 : 5);
         usize s = lx_.strings.size() - 1;
+        AsmFile& src = asm_files_[it->second.first];
         prog_.asm_refs[i64(s)].push_back(
-            {asm_files_[it->second.first].host, nullptr, i64(it->second.second), riscv ? 0u : 1u, 'j'});
+            {src.host, nullptr, i64(it->second.second), riscv ? 0u : 1u, 'j'});
         f->body = asm_defined_body(f, s);
+        if (!src.section.empty()) {
+            f->asm_alias = src.host;
+            f->asm_alias_off = u32(it->second.second);
+        }
     }
 }
 
