@@ -507,6 +507,17 @@ static void insert_at_decl_start(
             }
         }
         if (k + 2 <= w && t[k].kind == Tok::KwExtern && t[k + 1].kind == Tok::StrLit) k += 2;
+        while (k + 2 < w && t[k].kind == Tok::KwTemplate && t[k + 1].kind == Tok::Lt) {   // after template <...>
+            usize j = k + 1;
+            for (int d = 0, p = 0; j < w; ++j) {
+                Tok kd = t[j].kind;
+                p += (kd == Tok::LParen) - (kd == Tok::RParen);
+                if (p == 0) d += (kd == Tok::Lt) - (kd == Tok::Gt) - 2 * (kd == Tok::Shr);
+                if (d <= 0) break;
+            }
+            if (j >= w) break;
+            k = j + 1;
+        }
         static const u32 mark_align = interner().intern("__ftl_alignas"), mark_packed = interner().intern("__ftl_packed");
         while (k > from && k < w && t[k - 1].kind == Tok::RBrace && t[k].kind == Tok::Ident && t[k].sym == mark_packed)
             ++k;
