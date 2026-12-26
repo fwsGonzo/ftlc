@@ -72,6 +72,7 @@ Expr* Parser::use_var(Var* v, SrcLoc loc) {
         if (none_of(lambdas_.back()->caps, [v](const auto& c) { return c.var == v; }))
             return var_ref(v, loc);
     }
+    if (decltype_depth_ && v->name != S_this && !can_capture(v, lambdas_.size() - 1)) return var_ref(v, loc);
     if (!can_capture(v, lambdas_.size() - 1) && v->name != S_this && v != this_var_ && !v->const_init
         && !v->is_const && !(v->cv & Var::obj_const) && !has_coro_ && !in_runtime()) [[unlikely]] {
         StringView n = interner().name(v->name);
