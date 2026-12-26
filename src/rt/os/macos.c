@@ -838,6 +838,39 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
   a->__r[1] = (long)__darwin_pthread_get_stackaddr_np(h);
   return 0;
 }
+// Map the runtime thread handle to its actual Darwin thread before applying a scheduling hint.
+unsigned pthread_mach_thread_np(pthread_t t) {
+  long h = __ftl_mac_pthread(__ftl_thread_tid(t));
+  return h ? __darwin_pthread_mach_thread_np(h) : 0;
+}
+int thread_policy_set(unsigned t, unsigned which, int* p, unsigned n) {
+  return __darwin_thread_policy_set(t, which, p, n);
+}
+int backtrace(void** buf, int n) { return __darwin_backtrace(buf, n); }
+// A caller frees the symbol list with this runtime's allocator. Copy the system-owned strings first.
+char** backtrace_symbols(void* const* buf, int n) {
+  if (n <= 0 || !buf) return 0;
+  char** sys = __darwin_backtrace_symbols(buf, n);
+  if (!sys) return 0;
+  unsigned long size = (unsigned long)n * sizeof(char*);
+  for (int i = 0; i < n; ++i) {
+    unsigned long len = strlen(sys[i]) + 1;
+    if (len > ~0UL - size) { __darwin_free(sys); return 0; }
+    size += len;
+  }
+  char** result = (char**)malloc(size);
+  if (result) {
+    char* next = (char*)(result + n);
+    for (int i = 0; i < n; ++i) {
+      unsigned long len = strlen(sys[i]) + 1;
+      result[i] = next;
+      memcpy(next, sys[i], len);
+      next += len;
+    }
+  }
+  __darwin_free(sys);
+  return result;
+}
 int pthread_setname_np(const char* name) { return (int)__ftl_mac_errno(__darwin_pthread_setname_np(name)); }
 int pthread_getname_np(pthread_t t, char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_pthread_getname_np(__ftl_mac_pthread(__ftl_thread_tid(t)), buf, n)); }
 
