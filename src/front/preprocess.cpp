@@ -799,7 +799,10 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
                     "bit_SSE2 (1 << 26)\nbit_FSGSBASE (1 << 0)\nbit_BMI (1 << 3)\nbit_AVX2 (1 << 5)\n"
                     "bit_BMI2 (1 << 8)\nbit_AVX512F (1 << 16)\nbit_AVX512DQ (1 << 17)\nbit_RDSEED (1 << 18)\n"
                     "bit_ADX (1 << 19)\nbit_AVX512IFMA (1 << 21)\nbit_AVX512CD (1 << 28)\nbit_SHA (1 << 29)\n"
-                    "bit_AVX512BW (1 << 30)\nbit_AVX512VL (1u << 31)\nbit_LZCNT (1 << 5)\n");
+                    "bit_AVX512BW (1 << 30)\nbit_AVX512VL (1u << 31)\nbit_LZCNT (1 << 5)\n"
+                    "bit_PCLMULQDQ (1 << 1)\nbit_AVX512VBMI (1 << 1)\nbit_AVX512VBMI2 (1 << 6)\nbit_GFNI (1 << 8)\n"
+                    "bit_VAES (1 << 9)\nbit_VPCLMULQDQ (1 << 10)\nbit_AVX512VNNI (1 << 11)\nbit_AVX512BITALG (1 << 12)\n"
+                    "bit_AVX512VPOPCNTDQ (1 << 14)\nbit_LAHF_LM (1 << 0)\n");
     }
 #endif
     if (included("endian.h"))
