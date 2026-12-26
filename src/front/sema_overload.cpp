@@ -934,7 +934,8 @@ int Parser::guide_added_const(const TemplateDef* g, const Vec<Expr*>& args) cons
 
 bool Parser::simple_elem_mismatch(Expr* x, Type* t) {
     if (x->kind == ExprKind::InitList)
-        return x->args().size() > 1 && (t->is_scalar() || (t->is_string() && !conv_seq(nullptr, t, x, false).viable()));
+        return (x->args().size() > 1 && t->is_scalar())
+            || (!x->args().empty() && (t->is_string() || t->is_class()) && !conv_seq(nullptr, t, x, false).viable());
     if (x->kind == ExprKind::Desig) return false;
     if (t->is_vector())
         return x->ty->is_vector() ? !same_type(x->ty, t) : !x->ty->is_class();
@@ -1249,6 +1250,7 @@ bool Parser::list_converts(Type* b, Expr* a) {
             if (!fd && !desig_miss_.e) desig_miss_ = {x, b};
             if (!fd || (last && fd <= last)) return false;
             if (fd >= b->sd->fields.data() && fd < b->sd->fields.data() + b->sd->fields.size()) last = fd;
+            else if (cxx() && !b->sd->bases.empty()) return false;
         }
     Vec<Func*> cs;
     collect_methods(b, b->sd->name, cs);
@@ -1901,7 +1903,8 @@ class_ref:
                     return seq(ConvSeq::Standard, ConvSeq::Exact);
                 bool range = xs.size() == 2 && xs[0]->kind != ExprKind::InitList && xs[0]->kind != ExprKind::Desig
                     && xs[1]->kind != ExprKind::InitList && xs[1]->kind != ExprKind::Desig
-                    && (xs[0]->ty->is_ptr() || xs[0]->ty->is_class())
+                    && (xs[0]->ty->is_ptr()
+                        || (xs[0]->ty->is_class() && class_declares(xs[0]->ty, interner().intern("operator*"))))
                     && same_type(Types::unqual(xs[0]->ty), Types::unqual(xs[1]->ty));
                 range |= xs.size() == 2 && simple_elem_mismatch(xs[0], b->base) && xs[0]->kind != ExprKind::InitList
                     && xs[0]->ty->is_integer() && !simple_elem_mismatch(xs[1], b->base);
