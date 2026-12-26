@@ -2818,6 +2818,8 @@ Expr* Parser::pin_address(Expr*& e, SrcLoc loc) {
 }
 
 Expr* Parser::deref(Expr* e, SrcLoc loc) {
+    if (in_pattern_ && (reads_dependent(e) || unref(e->ty)->kind == TypeKind::Dep || unref(e->ty)->kind == TypeKind::TParam))
+        return dependent_value_ref(loc);
     if (cxx() && (e->ty->is_struct() || e->ty->is_enum))
         if (Expr* u = user_operator("operator*", {e}, loc)) return u;
     if (cxx() && e->ty->is_struct()) e = pointer_conversion(e, loc);
@@ -2861,6 +2863,8 @@ bool Parser::iter_member(const Func* f) {
 }
 
 Expr* Parser::index(Expr* base, Expr* idx, SrcLoc loc) {
+    if (in_pattern_ && (reads_dependent(base) || unref(base->ty)->kind == TypeKind::Dep || unref(base->ty)->kind == TypeKind::TParam))
+        return dependent_value_ref(loc);
     if (is_gnu_vector(base->ty)
         || (is_vector_like(base->ty) && !base->ty->sd->fields.empty() && base->ty->sd->fields[0].ty->kind == TypeKind::Array))
         return index(vec_lanes(base), idx, loc);
