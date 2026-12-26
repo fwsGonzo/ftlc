@@ -1,6 +1,29 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+//@section-c arm_neon.h
+#if defined(__aarch64__)
+// Unaligned NEON loads and stores may cross a vector alignment boundary.
+#define __FTL_NEON_IO(S, T, V) \
+  typedef __ftl_gvec_size(16) T V; \
+  static inline V vld1q_##S(const T* p) { V v; __builtin_memcpy(&v, p, 16); return v; } \
+  static inline void vst1q_##S(T* p, V v) { __builtin_memcpy(p, &v, 16); }
+__FTL_NEON_IO(s8, signed char, int8x16_t)
+__FTL_NEON_IO(u8, unsigned char, uint8x16_t)
+__FTL_NEON_IO(s16, short, int16x8_t)
+__FTL_NEON_IO(u16, unsigned short, uint16x8_t)
+__FTL_NEON_IO(s32, int, int32x4_t)
+__FTL_NEON_IO(u32, unsigned, uint32x4_t)
+__FTL_NEON_IO(s64, int64_t, int64x2_t)
+__FTL_NEON_IO(u64, uint64_t, uint64x2_t)
+#undef __FTL_NEON_IO
+static inline int64x2_t vreinterpretq_s64_s32(int32x4_t x) {
+  int64x2_t r;
+  __builtin_memcpy(&r, &x, 16);
+  return r;
+}
+#endif
+
 //@section-c immintrin.h x86intrin.h emmintrin.h xmmintrin.h pmmintrin.h tmmintrin.h smmintrin.h nmmintrin.h wmmintrin.h avxintrin.h avx2intrin.h bmiintrin.h bmi2intrin.h lzcntintrin.h popcntintrin.h ia32intrin.h x86gprintrin.h mmintrin.h
 #if defined(__x86_64__)
 void __builtin_ftl_vop(long enc, void* d, const void* a, const void* b);

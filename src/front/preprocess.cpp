@@ -399,6 +399,8 @@ static bool atomic_builtin_name(StringView n) {
 }
 
 bool builtin_header(StringView name, bool cxx, bool angled) {
+    if constexpr (arch_info.arch == Arch::A64)
+        if (name == "arm_neon.h") return true;
     if (name.find_first_of("./") == StringView::npos)
         return cxx
             && (cxx_standard_header(name) || name == "codecvt" || name == "strstream" || name == "text_encoding"
