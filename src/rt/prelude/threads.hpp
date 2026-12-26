@@ -46,6 +46,16 @@ template <class T> struct atomic : __ftl_atomic_dt<T> {
   bool compare_exchange_weak(T& e, T d, memory_order, memory_order) noexcept { return __ftl_acas(&__v, e, d); }
   template <class D> requires __ftl_aarith<T> T fetch_add(D d, memory_order = memory_order_seq_cst) noexcept { return __ftl_afetch<0>(&__v, (typename atomic::difference_type)d); }
   template <class D> requires __ftl_aarith<T> T fetch_sub(D d, memory_order = memory_order_seq_cst) noexcept { return __ftl_afetch<1>(&__v, (typename atomic::difference_type)d); }
+  T fetch_max(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
+    T o = load();
+    while (o < d && !compare_exchange_weak(o, d)) {}
+    return o;
+  }
+  T fetch_min(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aarith<T> {
+    T o = load();
+    while (d < o && !compare_exchange_weak(o, d)) {}
+    return o;
+  }
   T fetch_and(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aint<T> { return __ftl_afetch<2>(&__v, d); }
   T fetch_or(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aint<T> { return __ftl_afetch<3>(&__v, d); }
   T fetch_xor(T d, memory_order = memory_order_seq_cst) noexcept requires __ftl_aint<T> { return __ftl_afetch<4>(&__v, d); }
