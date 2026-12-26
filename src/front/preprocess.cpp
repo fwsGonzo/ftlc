@@ -2254,7 +2254,9 @@ struct Preprocessor {
                 "cxx_variable_templates", "cxx_variadic_templates", "cxx_aggregate_nsdmi"};
             static const char* const c_features[] = {"c_alignas", "c_alignof", "c_atomic", "c_generic_selections",
                 "c_static_assert", "c_thread_local"};
-            if ((arg == "cxx_exceptions" && !lex_options.exceptions) || (arg == "cxx_rtti" && !lex_options.rtti))
+            // (by the macros: in a link, each file has its own -fno-exceptions and -fno-rtti)
+            if ((arg == "cxx_exceptions" && !macros.contains(interner().intern("__cpp_exceptions")))
+                || (arg == "cxx_rtti" && !macros.contains(interner().intern("__cpp_rtti"))))
                 return false;
             r = lex_options.cxx ? std::ranges::contains(cxx_features, StringView(arg))
                                 : std::ranges::contains(c_features, StringView(arg));

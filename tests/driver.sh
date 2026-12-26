@@ -44,8 +44,8 @@ printf 'int main() { signed char c{200}; return c; }\n' > nar2.cpp
 "$cc" -fmodule-only -fsyntax-only use.c 2> log; check 32-fmodule-only $? 0
 printf '#ifdef __PIC__\n#error pic\n#endif\nint main() {}\n' > pic.cpp
 "$cc" -U__PIC__ -fPIC pic.cpp -o pic 2> log; check 30-undef $? 0
-printf '#if defined __cpp_exceptions || defined __cpp_rtti || defined __cpp_char8_t || defined __cpp_lib_char8_t\n#error on\n#endif\nconst char* s = u8"a"; int f() { return s[0] - 97; }\n' > off.cpp
-printf '#if !defined __cpp_exceptions || !defined __cpp_rtti || !defined __cpp_char8_t\n#error off\n#endif\nint f(); const char8_t* t = u8"a"; int main() { return f() + t[0] - 97; }\n' > on.cpp
+printf '#if __has_feature(cxx_rtti) || defined __cpp_exceptions || defined __cpp_rtti || defined __cpp_char8_t || defined __cpp_lib_char8_t\n#error on\n#endif\nconst char* s = u8"a"; int f() { return s[0] - 97; }\n' > off.cpp
+printf '#if !__has_feature(cxx_rtti) || !defined __cpp_exceptions || !defined __cpp_rtti || !defined __cpp_char8_t\n#error off\n#endif\nint f(); const char8_t* t = u8"a"; int main() { return f() + t[0] - 97; }\n' > on.cpp
 "$cc" -std=c++20 -fno-exceptions -fno-rtti -fno-char8_t -c off.cpp -o off.o 2> log; "$cc" -std=c++20 -c on.cpp -o on.o 2>> log
 "$cc" off.o on.o -o mixed 2>> log && ./mixed; check 72-objects $? 0
 "$cc" on.o off.o -o mixed 2>> log && ./mixed; check 72-objects-swapped $? 0
