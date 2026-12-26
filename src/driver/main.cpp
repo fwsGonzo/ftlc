@@ -271,6 +271,7 @@ struct Options {
     bool dep_phony = false;
     u8 strict_ansi = 0;
     bool emit_ir = false;
+    String emit_function;
     bool time_phases = false;
     bool time_json = false;
     bool strict_std = false;
@@ -487,6 +488,9 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "\tbuild at -O0 and -O3, run both, compare their\n"
      "\toutput (different output usually means undefined\n"
      "\tbehavior)\n"
+#if defined(FTL_ARCH_A64)
+     "--emit-function=<name>\twrite one function's raw ARM64 code to -o <file>\n"
+#endif
      "--facts=<file>\twrite the optimizer's decisions (inlining,\n"
      "\tvectorizing) to <file> as JSON\n"},
     {"target", nullptr},
@@ -1125,6 +1129,12 @@ Options parse_args(int argc, char** argv) {
             o.predefs += "#define " + name + " " + val + (val.ends_with('\\') ? "\n\n" : "\n");
         } else if (a == "--time") o.time_phases = true;
         else if (a == "--time=json") o.time_json = true;
+#if defined(FTL_ARCH_A64)
+        else if (a.starts_with("--emit-function=")) {
+            o.emit_function = a.substr(sizeof("--emit-function=") - 1);
+            if (o.emit_function.empty()) option_error("--emit-function requires a function name");
+        }
+#endif
         else if (a.starts_with("--facts=")) o.facts = a.substr(8);
         else if (a.starts_with("--pgo-train=")) o.pgo_train = a.substr(12);
         else if (a == "--pgo-train" && i + 1 < argc) o.pgo_train = argv[++i];
@@ -1264,6 +1274,12 @@ Options parse_args(int argc, char** argv) {
         if (o.inputs.empty()) std::exit(0);
     }
     if (o.inputs.empty()) usage("no input files", nullptr, true);
+    if (!o.emit_function.empty()) {
+        if (!o.output_set || o.output == "-") option_error("--emit-function requires -o <file>");
+        if (o.compile_only || o.preprocess || o.assembly || o.emit_ir || o.syntax_only || o.deps
+            || o.pgo != Options::Pgo::None || !o.pgo_train.empty())
+            option_error("--emit-function cannot be combined with other output modes or profiling");
+    }
     for (usize k = 0; k < o.inputs.size(); ++k) {
         StringView in = o.inputs[k];
         usize slash = in.rfind('/');
@@ -3146,7 +3162,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (!object && !lx.plugins_used.empty())
         emitters = Plugin::with_hook(lx.plugins_used, true);
     Plugin::whole_program = !object;
-    parse_setup.main_optional = opt.assembly || object || opt.reactor;
+    parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
     Program prog = parse(lx, user_start, cxx);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
@@ -3206,7 +3222,8 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
         }
-    if (!prog.main && !opt.assembly && !opt.reactor) fatal("undefined reference to 'main'");
+    if (!opt.emit_function.empty() && prog.main) fatal("--emit-function expects source without main");
+    if (!prog.main && !parse_setup.main_optional) fatal("undefined reference to 'main'");
     if (!prog.main)
         for (Func* f : prog.funcs)
             if (f->body && !f->runtime && !f->lazy && !f->dispatcher && !f->implicit) prog.roots.push_back(f);
@@ -3280,6 +3297,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     co.isa = opt.isa;
     co.debug = opt.link.debug, co.input = opt.input, co.cxx = cxx;
     co.symbols = opt.assembly;
+    co.emit_function = opt.emit_function;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
     Backend::Executable exe(co);
@@ -3501,7 +3519,7 @@ StringView uncached_variable() {
 
 bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache::Config& cfg, Ftl::Hash128& key,
                Ftl::Hash128& pack) {
-    if (opt.emit_ir || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
+    if (opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
         || opt.time_json || opt.plugin_trace || !opt.facts.empty()
         || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty()
         || opt.fix != Ftl::FixMode::Off)

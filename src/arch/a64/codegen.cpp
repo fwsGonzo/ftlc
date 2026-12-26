@@ -1972,6 +1972,7 @@ Executable::~Executable() { delete s_; }
 
 void Executable::begin(IR::Module& m) {
     m_ = &m;
+    if (!opts_.emit_function.empty()) return;
     A64Asm& a = s_->entry.a;
     Function* exit_fn = find_function(m, "__ftl_exit");
     s_->tcb = add_tcb_global(m);
@@ -2030,6 +2031,22 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
 
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
+    if (!opts_.emit_function.empty()) {
+        Unique<FuncCode> selected;
+        for (auto* f : m.funcs) {
+            Unique<FuncCode> code(static_cast<FuncCode*>(f->code));
+            f->code = nullptr;
+            if (f->is_runtime || f->name != opts_.emit_function || !code || code->a.code.empty()) continue;
+            if (selected) fatal("ambiguous function '{}'", opts_.emit_function);
+            selected = std::move(code);
+        }
+        if (!selected) fatal("no emitted function '{}'", opts_.emit_function);
+        if (!selected->calls.empty()) fatal("'{}' requires a call relocation", opts_.emit_function);
+        if (!selected->data.empty()) fatal("'{}' requires a data relocation", opts_.emit_function);
+        const auto& bytes = selected->a.code;
+        write_output_file(path, {StringView(reinterpret_cast<const char*>(bytes.data()), bytes.size())}, false);
+        return;
+    }
     LinkImage link;
     link.tcb = s_->tcb;
     link.debug = opts_.debug, link.input = opts_.input, link.cxx = opts_.cxx;

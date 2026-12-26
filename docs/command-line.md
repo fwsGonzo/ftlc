@@ -25,6 +25,30 @@ ftlc -MD -MF dep.d main.c   # make dependencies (also -MMD -MT -MP)
 An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
 treat them as source; only `ftlc` can link them. To share a program without its source, ship the linked executable.
 
+### Experimental ARM64 function output
+
+To get one function's machine code before executable linking, give its name and an explicit output path.
+For example, put this in `margin.cpp` without a `main` function:
+
+```cpp
+extern "C" double margin(double price, double cost) {
+    return price > 0 ? (price - cost) * 100 / price : 0;
+}
+```
+
+```sh
+ftlc -O3 --emit-function=margin margin.cpp -o margin.bin
+```
+
+The file contains just the emitted instructions, with no header, symbol table or runtime initialization.
+Use a unique, externally visible name. The compiler rejects missing or ambiguous emitted names and
+functions that still need call or data relocations after optimization. This check does not validate ABI
+compatibility, pointer use or runtime assumptions. The caller must supply the correct signature and
+alignment. This mode skips the build cache.
+
+On Apple Silicon, run `tests/emit-function.sh /path/to/ftlc` to link the bytes into a native test
+caller and check both the results and rejected inputs.
+
 ## Speed
 
 ```sh

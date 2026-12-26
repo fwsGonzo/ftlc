@@ -11,6 +11,7 @@ namespace Ftl::Backend {
 
 struct CodegenOptions {
     const char* input = nullptr;
+    StringView emit_function;
     bool optimize = false;
     u64 isa = 0;
     bool debug = false;
