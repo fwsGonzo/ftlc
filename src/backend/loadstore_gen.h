@@ -547,6 +547,11 @@ class LoadStoreGen : public FuncAlloc<Target> {
                 if (i->op != Op::CallHi) t().move(home_loc_[v], e.reg, inst_of_[v]);
             } else if (e.kind == SegEvent::End) loc_[v] = slot_of_[v];
     }
+    // A target can rewrite the instructions it has made since run_begin or the last run_after.
+    void run_begin() {}
+    void run_before(const Inst*) {}
+    void run_after(const Inst*) {}
+    void run_end() {}
     void emit() {
         if (!wrap_) t().prologue();
         entry_moves();
@@ -571,15 +576,19 @@ class LoadStoreGen : public FuncAlloc<Target> {
             if (any_def_slot_)
                 for (const Inst* i : b->insts)
                     if (i->op == Op::Arg || i->op == Op::Phi) store_def_slot(i);
+            t().run_begin();
             for (at_ = 0; at_ < b->insts.size(); ++at_) {
                 Inst* i = b->insts[at_];
                 if (i->dead) continue;
+                t().run_before(i);
                 bool segs = !seg_at_.empty() && !seg_at_[i->id].empty();
                 if (segs) segments_before(i);
                 t().inst(i);
                 if (any_def_slot_ && i->op != Op::Arg && i->op != Op::Phi) store_def_slot(i);
                 if (segs) segments_after(i);
+                t().run_after(i);
             }
+            t().run_end();
             if (!block_segs_.empty())
                 for (auto& [v, r] : block_segs_[b->id]) loc_[v] = loop_slot_[v];
             for_each_child(b, [&](usize v, i32) {
