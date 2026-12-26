@@ -1454,11 +1454,14 @@ Type* Parser::struct_spec() {
         for (Type* o = cur_class_; o && o->is_struct() && o->sd; o = o->sd->outer)
             if (Type* in = o->sd->nested_named(name); in && in->is_struct() && in->sd->is_union == is_union) return in;
     if (cxx() && !anon && !nest && !is(Tok::LBrace) && !is(Tok::Colon) && !fwd_decl
-        && !tags_.contains(key))
+        && !tags_.contains(key)) {
+        // An elaborated type specifier ignores a non-type declaration hiding a visible tag.
+        Override types(type_lookup_, true);
         if (const Entry* e = lookup(name); e && e->kind == EntryKind::Type && static_cast<Type*>(e->p)->is_struct()
                                            && static_cast<Type*>(e->p)->sd->is_union == is_union
                                            && (!e->rt || in_runtime() || static_cast<Type*>(e->p)->sd->name == name))
             return static_cast<Type*>(e->p);
+    }
     if (cxx() && !anon && cur_ns_ && !nest && !is(Tok::LBrace) && !is(Tok::Colon) && !fwd_decl
         && !tags_.contains(key)) {
         for (u32 ns = nss_[cur_ns_].parent;; ns = nss_[ns].parent) {
