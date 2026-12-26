@@ -27,11 +27,12 @@ namespace Ftl {
 
 namespace {
 
-DiagState global_diag_state = [] {
+DiagState default_diag_state() {
     DiagState s;
     for (int i = 0; i < warn_count; ++i) s.enabled[i] = warn_groups[i] & WDefault;
     return s;
-}();
+}
+DiagState global_diag_state = default_diag_state();
 DiagState& diag_state() { return global_diag_state; }
 
 void enqueue_rendered(String text, int tag, SrcLoc loc);
@@ -650,9 +651,12 @@ void diag_summary() {
     d.printed = 0;
 }
 
+void reset_cell_diagnostics() { diag_state() = default_diag_state(); }
+
 void diag_finish() {
     diag_summary();
     diag_fix_finish();
+    if (repl_worker && diag_state().errors) throw CellError{};
     std::exit(diag_state().errors ? 1 : 0);
 }
 

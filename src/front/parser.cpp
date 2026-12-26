@@ -1882,11 +1882,15 @@ Program parse(LexResult& lx, usize user_start, bool cxx) {
     Types::init();
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);
-    Program prog = skip_teardown ? (new Parser(lx, user_start, cxx))->run() : Parser(lx, user_start, cxx).run();
-    diag_ctx = {};
-    Types::struct_display = nullptr;
-    Types::enum_display = nullptr;
-    return prog;
+    struct ResetDiagnostics {
+        ~ResetDiagnostics() {
+            diag_ctx = {};
+            Types::struct_display = nullptr;
+            Types::enum_display = nullptr;
+        }
+    } reset;
+    if (skip_teardown && !repl_worker) return (new Parser(lx, user_start, cxx))->run();
+    return Parser(lx, user_start, cxx).run();
 }
 
 bool Parser::link_earlier_unit_instance(Func* f) {

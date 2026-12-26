@@ -3463,7 +3463,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         std::fprintf(stderr, "  %s%-18s %9.1f us%s\n", B, "total", total, R);
     }
     diag_summary();
-    if (skip_teardown && !cache_session && !std::getenv("FTLC_PROFILE")) {
+    if (skip_teardown && !repl_worker && !cache_session && !std::getenv("FTLC_PROFILE")) {
         std::fflush(nullptr);
         _exit(0);
     }
@@ -4083,6 +4083,25 @@ int main(int argc, char** argv) {
     } args{argc, argv};
     return Ftl::run_with_large_stack(usize{256} << 20, [](void* p) {
         Args* a = static_cast<Args*>(p);
+#if defined(FTL_ARCH_A64) && defined(FTL_OS_MACOS)
+        if (a->argc == 4 && !std::strcmp(a->argv[1], "--repl-worker")) {
+            using namespace Ftl;
+            repl_worker = true;
+            char jobs[] = "-j", one[] = "1", cache[] = "--cache=off", opt[] = "-O3";
+            char emit[] = "--emit-function=ftl_cell", out[] = "-o";
+            char* av[] = {a->argv[0], jobs, one, cache, opt, emit, a->argv[2], out, a->argv[3], nullptr};
+            // One newline requests a rebuild. Diagnostics go to stderr.
+            while (std::getchar() == '\n') {
+                reset_cell_diagnostics();
+                int rc = 1;
+                try { rc = main_on_large_stack(9, av); }
+                catch (CellError&) {}
+                std::puts(rc ? "error" : "ok");
+                std::fflush(stdout);
+            }
+            return 0;
+        }
+#endif
         return main_on_large_stack(a->argc, a->argv);
     }, &args);
 }

@@ -103,6 +103,10 @@ inline constexpr bool skip_teardown = false;
 inline constexpr bool skip_teardown = true;
 #endif
 
+inline bool repl_worker = false;
+struct CellError {};
+void reset_cell_diagnostics();
+
 inline constexpr usize arena_chunk_size = usize{2} << 20;
 void* new_arena_chunk();
 void release_arena_chunk(void* m, usize size);

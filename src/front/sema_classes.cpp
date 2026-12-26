@@ -4353,6 +4353,9 @@ void Parser::member_tail_rest(Func* f, Vec<Var*>& params, bool listed) {
         f->lazy = f->req_pos ? arena().make<LazyBody>(pos_, params) : arena().make<LazyBody>(pos_, std::move(params));
         f->in_class = true;
         skip_method_body();
+        // Reject a broken cell definition even before its first call.
+        if (repl_worker && !f->runtime && pos_ >= user_start_ && !f->queued)
+            f->queued = true, lazy_queue_.push_back(f);
         accept(Tok::Semi);
         return;
     }
