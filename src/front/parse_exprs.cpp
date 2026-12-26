@@ -2453,13 +2453,16 @@ Expr* Parser::postfix_full(Expr* e) {
                 if (TemplateDef* td = member_templates_of(obj, name, tds, loc)) {
                     Vec<TArg> bound = parse_template_arg_list(td, &tds);
                     bool xobj = std::ranges::all_of(tds, [](const TemplateDef* t) { return t->xobj; });
-                    if (!is(Tok::LParen) && tds.size() == 1 && !xobj) {
-                        Vec<TArg> targs = bound;
-                        Expr* r = fn_template_value(td, targs, true, loc);
-                        if (r->kind == ExprKind::FuncRef && r->fn && r->fn->is_static) {
-                            e = is_pure(obj) ? r : comma(obj, r);
-                            continue;
-                        }
+                    if (!is(Tok::LParen)) {   // a static member's specialization, named but not called
+                        Func* named = nullptr;
+                        for (TemplateDef* t : tds)
+                            if (bound.size() <= t->params.size())
+                                if (Func* f = instantiate_func(t, bound); f && f->is_static) named = named ? named : f;
+                        if (!named) fatal(loc, "no static member function template '{}' matches these template arguments", nm);
+                        deduce_ret_now(named);
+                        use(named);
+                        e = has_effects(e) ? comma(cast(e, void_type), fn_ref(named, loc)) : fn_ref(named, loc);
+                        continue;
                     }
                     e = finish_member_template_call(xobj ? e : obj, tds, bound, parse_args(), loc);
                     continue;
