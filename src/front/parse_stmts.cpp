@@ -816,7 +816,7 @@ Stmt* Parser::asm_blob(
         for (auto [r, sl] : save_slots)
             text += "str x" + std::to_string(r) + ", [x" + std::to_string(base) + ", #" + std::to_string(sl * 8) + "]\n";
         for (const AOp& x : ops)
-            if (x.in && (x.kind == 'r' || x.kind == 'm'))
+            if (x.kind == 'm' || (x.kind == 'r' && x.in))
                 text += "ldr x" + std::to_string(x.reg) + ", [x" + std::to_string(base) + ", #" + std::to_string(x.slot * 8) + "]\n";
         text += body + "\n";
         if (!labels.empty()) {
