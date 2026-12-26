@@ -2224,6 +2224,7 @@ struct Preprocessor {
             auto fp_class_form = [](StringView a) {
                 StringView m = a.substr(10);
                 if (m == "finite") return true;
+                if (m == "isnanf" || m == "isnanl" || m == "isinff" || m == "isinfl") return false;
                 if (m.size() < 2 || (m.back() != 'f' && m.back() != 'l')) return false;
                 m.remove_suffix(1);
                 for (const char* c : {"isnan", "isinf", "isfinite", "finite", "isnormal", "signbit", "fpclassify",
