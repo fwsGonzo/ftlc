@@ -1633,6 +1633,10 @@ struct Preprocessor {
         if (!lex_options.optimize) int_macro("__NO_INLINE__", 1);
         if (macros.ldbl != ldbl_kind()) text_macros(x87_long_double ? gnu_ldbl_x87 : gnu_ldbl_double());
         auto included = [&](const char* h) { return std::ranges::contains(lx.includes, h); };
+#if defined(FTL_OS_MACOS) && defined(FTL_ARCH_A64)
+        if (included("ucontext.h") || included("sys/ucontext.h") || included("signal.h") || included("csignal"))
+            fn_macros("__darwin_arm_thread_state64_get_pc(s)((s).__pc)\n");
+#endif
         if (!lex_options.cxx && included("iso646.h")) text_macros(alt_token_macros);
         if (lex_options.cxx && (included("stdbool.h") || included("cstdbool")))
             int_macro("__bool_true_false_are_defined", 1);

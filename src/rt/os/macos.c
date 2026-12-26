@@ -453,7 +453,7 @@ long __ftl_sig_tramp(long which) { return which ? 0 : __ftl_host_entry(0); }
 __attribute__((noinline)) void __ftl_host_signal(int sig, void* info, void* uc) {
   const struct __ftl_mac_siginfo* m = (const struct __ftl_mac_siginfo*)info;
   siginfo_t s;
-  unsigned long u[592];
+  unsigned long u[22];
   static const unsigned char fpe[9] = {0, 3, 4, 5, 6, 7, 8, 1, 2};
   unsigned long* regs = *(unsigned long**)((char*)uc + 48);
   memset(&s, 0, sizeof s);
@@ -468,10 +468,9 @@ __attribute__((noinline)) void __ftl_host_signal(int sig, void* info, void* uc) 
   }
   memset(u, 0, sizeof u);
   u[5] = __ftl_mac_mask_out(*(unsigned*)((char*)uc + 4));
-  u[22] = regs[0];
-  memcpy(u + 23, regs + 2, 34 * 8);
+  // Keep the runtime signal mask, followed by Darwin's native mcontext pointer.
+  u[21] = (unsigned long)regs;
   __ftl_sig_dispatch(sig, &s, u);
-  memcpy(regs + 2, u + 23, 33 * 8);
 }
 long __FTL_NR_sigaltstack(long ss, long old, long, long, long, long) {
   struct __ftl_mac_stack s, o;

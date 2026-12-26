@@ -11,6 +11,17 @@ typedef struct stack_t {
 #if defined(__aarch64__)
 typedef unsigned long long greg_t;
 typedef greg_t gregset_t[34];
+#if defined(__APPLE__)
+// Darwin delivers the register state by pointer, after the 16-byte exception state.
+struct __darwin_arm_thread_state64 {
+  unsigned long long __x[29], __fp, __lr, __sp, __pc;
+  unsigned int __cpsr, __pad;
+};
+typedef struct __darwin_mcontext64 {
+  unsigned long long __es[2];
+  struct __darwin_arm_thread_state64 __ss;
+} *mcontext_t;
+#else
 typedef struct mcontext_t {
   unsigned long long fault_address;
   unsigned long long regs[31];
@@ -19,6 +30,7 @@ typedef struct mcontext_t {
   unsigned long long pstate;
   _Alignas(16) unsigned char __reserved[4096];
 } mcontext_t;
+#endif
 struct ucontext_t {
   unsigned long uc_flags;
   ucontext_t* uc_link;
