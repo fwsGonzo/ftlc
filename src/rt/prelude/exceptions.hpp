@@ -293,7 +293,8 @@ template <class T> struct __ftl_mv_ptr {
   T&& operator[](long i) const { return static_cast<T&&>(p[i]); }
 };
 template <bool End = false, class V, class It> void __ftl_insert_range(V& v, long at, It f, It l) {
-  if constexpr (requires { l - f; } && !__builtin_ftl_lvalue(*declval<It&>())) {
+  // A sized forward range can support subtraction without supporting indexing.
+  if constexpr (requires { l - f; } && (!requires { f[0L]; } || !__builtin_ftl_lvalue(*declval<It&>()))) {
     long k = l - f;
     if (k > 0) __ftl_insert_k<End>(v, at, k, __ftl_fwd_at<It>{f, f});
     return;
