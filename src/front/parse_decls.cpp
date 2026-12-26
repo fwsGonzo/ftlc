@@ -8878,6 +8878,11 @@ Expr* Parser::new_expr(SrcLoc loc) {
         if (dt && dt->kind != TypeKind::Void) t = Types::unqual(dt);
     }
     if (cxx() && new_const && !paren_tid) t = Types::qual(t, t->cv | Type::cv_const);
+    if (in_pattern_ && is_dependent(t)) {
+        while (accept(Tok::Star)) {}
+        while (is(Tok::LBrack) || is(Tok::LParen) || is(Tok::LBrace)) pos_ = closer(pos_) + 1;
+        return dependent_value_ref(loc);
+    }
     if (usize at = pos_; !paren_tid && cxx()) {
         u8 pcv = 0;
         t = ptr_operators(t, &pcv);
