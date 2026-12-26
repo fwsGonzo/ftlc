@@ -1,6 +1,6 @@
-# Live C and RIFT
+# Live C, Sunfall and RIFT
 
-This experiment runs trusted C17 cells and a live-editable raylib arcade game on Apple Silicon. Both use the same FTLC worker and native code loader. **Only run trusted local input.** A native cell has the host process's privileges. Bad memory accesses, infinite loops and other runtime errors can still end or hang the session.
+This experiment runs trusted C17 cells and two live-editable raylib arcade games on Apple Silicon. Both use the same FTLC worker and native code loader. **Only run trusted local input.** A native cell has the host process's privileges. Bad memory accesses, infinite loops and other runtime errors can still end or hang the session.
 
 ## Run
 
@@ -10,6 +10,7 @@ Use the [bootstrap commands](../repl/README.md#start) through the `export FTLC` 
 export FTLC="$PWD/build/ftlc"
 tools/live/run
 tools/live/run game
+tools/live/run sunfall
 ```
 
 The launcher uses Clang once to build a small C host for the chosen mode. FTLC compiles every user cell and game edit, including the initial game source. Neither mode requires Python.
@@ -44,7 +45,19 @@ p.x = 3
 
 Watches compile once and run after each accepted cell. They can mutate live state. Use read-only expressions for inspection. Use the arrow keys for history, `.defs` for declarations and addresses, `.source` for the last translation unit, `.status` for process IDs and build count, and `.quit` to exit. A batch can be piped into the same launcher. Rejected cells give it a nonzero exit status after the remaining cells run.
 
-## Play and edit
+## Sunfall · change the rules mid-flight
+
+Run `tools/live/run sunfall`. The ship flies and shoots automatically until you take control with WASD or the arrow keys. In manual mode you have six hull points. Hold a direction and tap Shift to dash. Space pauses, R restarts in autopilot and Escape quits.
+
+1. Wait for red shots to fill the sky. Press Tab, type `0` and press Enter. Hostile shots freeze while your weapons, ship and the boss keep moving.
+2. Type `-1` and press Enter to reverse them. Try `sn(g->time*3)` to oscillate, or `s->id%2 ? 1 : -1` to reverse alternate shots. These are native C expressions evaluated for each hostile shot. The first character replaces the previous expression. Backspace edits the end.
+3. Enter `1` and close the prompt with Tab. Press 2 for Vortex. Wait for its spiral to spread out, then press 3 for Mirror. Shots older than 0.52 seconds turn into friendly projectiles and converge on the boss. Press 1 to restore Pulse.
+
+The number keys select actual C files, [pulse.c](sunfall/pulse.c), [vortex.c](sunfall/vortex.c) and [mirror.c](sunfall/mirror.c). FTLC compiles the selected file together with [game.c](sunfall/game.c) and your velocity expression. Try changing the Vortex angular speed from 0.95 to -1.8 and saving while it runs. The host watches game.c and the selected file. The version counter advances on successful swaps. A compile error leaves the last valid code running. Check the terminal for diagnostics and correct the source or expression.
+
+The host owns the shot pool, positions, timers and score. Game simulation and combat hot reload. Changes to [state.h](sunfall/state.h), rendering, input or the host require restarting. Only enter trusted expressions. Changes execute as native code in the game process.
+
+## RIFT · play and edit
 
 Move the paddle with the mouse, A/D or arrow keys. Space pauses, R resets and Escape exits. Break all 50 bricks to advance. Consecutive hits before a paddle bounce earn more points.
 
@@ -64,6 +77,9 @@ The host polls for stable file contents, compiles on a background thread into an
 ```sh
 sh tests/live-c.sh
 tools/live/run test-game
+tools/live/run test-sunfall
 ```
 
-The game test opens a window for 210 frames, uses a fixed timestep without player input, and edits a temporary copy. An intentional compiler error is expected. The test checks version transitions, process and state identity, continued motion through the failed edit and score retention.
+The Sunfall test runs without a window. It tracks an individual shot through freeze and reversal, tests a rejected expression, redirects a volley, defeats a boss and checks manual movement and dash cooldown. The intentional broken expression should produce a compiler diagnostic.
+
+The RIFT test opens a window for 210 frames, uses a fixed timestep without player input, and edits a temporary copy. An intentional compiler error is expected. The test checks version transitions, process and state identity, continued motion through the failed edit and score retention.

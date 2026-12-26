@@ -1,7 +1,5 @@
 #include "live.h"
 #include "state.h"
-#include <pthread.h>
-#include <stdatomic.h>
 #include <raylib.h>
 
 static Color color(unsigned v) {
@@ -20,27 +18,7 @@ static void digits(int value, double x, double y, unsigned rgba) {
     label(TextFormat("%05d", value), x,y,30,rgba);
 }
 
-typedef void (*Frame)(Game *);
-static const char *state;
-static char *pending;
-static int slot;
-static Frame ready;
-static atomic_bool done;
-
-static void *compile_frame(void *unused) {
-    (void)unused;
-    char *src;
-    size_t len;
-    FILE *out = open_memstream(&src, &len);
-    fprintf(out, "%s\nvoid ftl_cell(Game *);\n", state);
-    for (int i=0;i<count;++i) fprintf(out, "%s\n", symbols[i].decl);
-    fprintf(out, "#line 1 \"game.c\"\n%s\n", pending);
-    fclose(out);
-    ready = compile_cell(src, slot);
-    free(src);
-    atomic_store(&done, 1);
-    return NULL;
-}
+#include "reload.h"
 
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : "game.c";
@@ -51,16 +29,9 @@ int main(int argc, char **argv) {
     bind_symbol("dot", dot, IMPORT "void dot(double,double,double,unsigned);");
     bind_symbol("label", label, IMPORT "void label(const char*,double,double,double,unsigned);");
     bind_symbol("digits", digits, IMPORT "void digits(int,double,double,unsigned);");
-    char *last = read_file(path);
-    if (!last) { perror(path); return 1; }
-    pending = last;
-    compile_frame(NULL);
-    if (!ready) return 1;
-    Frame run = ready;
+    if (!load_first("game.c",read_file(path))) return 1;
     Game game = {0};
-    int active = slot, version = 1, busy = 0, rejected = 0;
     int limit = getenv("LIVE_FRAMES") ? atoi(getenv("LIVE_FRAMES")) : 0;
-    pthread_t task;
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(960,640,"RIFT  /  FTLC Live");
@@ -68,40 +39,17 @@ int main(int argc, char **argv) {
     SetTargetFPS(60);
     printf("pid=%d version=1 state=%p\n", getpid(), (void *)&game);
     fflush(stdout);
-    char *candidate = NULL;
     double poll = 0;
     while (!WindowShouldClose() && (!limit || game.frame < limit)) {
-        if (busy && atomic_load(&done)) {
-            pthread_join(task,NULL);
-            busy = 0;
-            rejected = !ready;
-            if (ready) { run = ready; active = slot; ++version; }
+        if (publish()) {
             printf("pid=%d version=%d %s frame=%d score=%d x=%.2f y=%.2f state=%p\n",
                    getpid(),version,rejected ? "rejected" : "loaded",game.frame,
                    game.score,game.x,game.y,(void *)&game);
             fflush(stdout);
         }
         if (!busy && GetTime() >= poll) {
-            // An editor can truncate before writing. Wait for two matching reads.
             poll = GetTime()+0.05;
-            char *now = read_file(path);
-            if (!now || !strcmp(now,last)) {
-                free(candidate);
-                candidate = NULL;
-                free(now);
-            } else if (!candidate || strcmp(candidate,now)) {
-                free(candidate);
-                candidate = now;
-            } else {
-                free(candidate);
-                candidate = NULL;
-                free(last);
-                pending = last = now;
-                slot = 1-active;
-                atomic_store(&done,0);
-                if (pthread_create(&task,NULL,compile_frame,NULL)) { perror("reload"); break; }
-                busy = 1;
-            }
+            observe(read_file(path));
         }
         double dt = GetFrameTime();
         game.dt = dt > 0.033 ? 0.033 : dt;
@@ -126,11 +74,9 @@ int main(int argc, char **argv) {
         ++game.frame;
         if (limit && game.frame == limit && getenv("LIVE_SHOT")) TakeScreenshot(getenv("LIVE_SHOT"));
     }
-    if (busy) pthread_join(task,NULL);
+    finish_reload();
     printf("pid=%d version=%d exit frame=%d score=%d x=%.2f y=%.2f state=%p\n",
            getpid(),version,game.frame,game.score,game.x,game.y,(void *)&game);
-    free(candidate);
-    free(last);
     CloseWindow();
     return 0;
 }
