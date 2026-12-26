@@ -1452,6 +1452,7 @@ bool Parser::member_specialization() {
         if (at && want > 0) {
             pos_ = name_end + 1;
             push_scope();
+            enter_class_scope(cls);
             for (int i = 0; i < want; ++i) {
                 DeclSpec pds = decl_spec();
                 u32 pn = 0;
@@ -1525,6 +1526,7 @@ bool Parser::member_specialization() {
                 Vec<Type*> pts;
                 pos_ = j + 2;
                 push_scope();
+                enter_class_scope(cls);
                 for (int i = 0; i < want; ++i) {
                     DeclSpec pds = decl_spec();
                     u32 pn = 0;
