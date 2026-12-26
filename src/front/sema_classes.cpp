@@ -2822,6 +2822,8 @@ Type* Parser::class_body(Type* st, u32 name) {
             } else
                 ds = decl_spec();
         }
+        // An intervening alignas can leave constinit for decl_spec instead of the member prefix loop.
+        if (ds.is_constinit && !ds.const_kw) ds.is_constexpr = false;
         if (is(Tok::Semi) && ds.ty && ds.ty->is_struct() && interner().name(ds.ty->sd->name) == "__anon_struct") {
             next();
             end_bits();
