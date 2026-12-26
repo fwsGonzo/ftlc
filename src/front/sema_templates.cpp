@@ -8827,7 +8827,8 @@ Type* Parser::enclosing_instance(Type* c, Vec<u32>* path) {
         u32 n = 0;
         if (o->is_struct() && o->sd)
             for (auto& [sym, t] : o->sd->nested)
-                if (t == c) n = sym;
+                // A later using-alias can name this same type. Match the name in its definition.
+                if (t == c && (!n || sym == c->sd->name)) n = sym;
         if (!n) return nullptr;
         path->insert(path->begin(), n);
         c = o;
