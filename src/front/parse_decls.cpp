@@ -3655,6 +3655,8 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
         return top_cv_ = paren_cv, t;
     }
     bool paren_name = paren_fn
+        || (cxx() && name && !param_declarator_ && is(Tok::LParen) && peek(1).kind == Tok::Ident && peek(2).kind == Tok::RParen
+            && peek(3).kind == Tok::LParen && typedef_named(peek(1).sym))
         || (!cxx() && name && is(Tok::LParen) && peek(1).kind == Tok::Ident && peek(2).kind == Tok::RParen
             && (!is_type_start(1) || !param_declarator_));
     if (paren_name) next();
