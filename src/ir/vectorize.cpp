@@ -662,7 +662,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
             if (i->op == Op::Store)
                 for (Inst* l : b->insts) rmw |= l->op == Op::Load && l->ops[0] == i->ops[0];
         }
-        if (rmw && !carried) unroll_ = 1;
+        if (rmw && !carried && arch_info.arch != Arch::A64) unroll_ = 1;
         set_lanes(f32);
         bool short_trip = c.start->is_const() && c.bound->is_const() && const_span(c.start, c.bound) < steps_;
         if (short_trip && unroll_ > 1) unroll_ = 1, set_lanes(f32);
@@ -781,7 +781,7 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     vec[i] = 1;
                     continue;
                 case Op::FFma:
-                    if (i->ty != (f32 ? Ty::F32 : Ty::F64) || !(vt_ == Ty::V512 || (vt_ == Ty::V256 && fma_)))
+                    if (i->ty != (f32 ? Ty::F32 : Ty::F64) || !(vt_ == Ty::V512 || (vt_ == Ty::V256 && fma_) || (arch_info.arch == Arch::A64 && fma_ && (vt_ == Ty::V2F64 || vt_ == Ty::V128))))
                         return false;
                     for (Inst* o : i->ops)
                         if (!vec[o] && (local[o] || o->ty != i->ty)) return false;
@@ -1130,6 +1130,10 @@ class FloatVectorizer : public LoopDriver<FloatVectorizer> {
                     Inst* x = vec(v, Op::VOp, {get(i->ops[2]), get(i->ops[0]), get(i->ops[1])});
                     x->imm = 0xB8 | 1 << vop_map_shift | vop_dst_src | vop_w | vop_evex | vop_l512 | vop_d512
                         | vop_x512 | vop_y512;
+                    put(i, x);
+                } else if (i->op == Op::FFma && arch_info.arch == Arch::A64) {
+                    Inst* x = vec(v, Op::FFma, {get(i->ops[0]), get(i->ops[1]), get(i->ops[2])});
+                    if (f32_) x->mem = Ty::F32;
                     put(i, x);
                 } else if (i->op == Op::FFma) {
                     Inst* x = vec(v, Op::VOp, {get(i->ops[0]), get(i->ops[1]), get(i->ops[2])});
@@ -5075,7 +5079,8 @@ bool vectorize_loops(Function& f, bool avx2, bool zmm, bool fma, bool size) {
             }))
             return false;
     }
-    if constexpr (!target_has_x86_vector_ops && !target_has_rvv) return FloatVectorizer(f, false, false, false).run();
+    if constexpr (!target_has_x86_vector_ops && !target_has_rvv)
+        return FloatVectorizer(f, false, false, target_fma_is_baseline).run();
     i32 id0 = f.next_id;
     Vec<Narrowed> narrowed;
     narrow_truncated_arith(f, narrowed);

@@ -138,6 +138,8 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     void def_hints(Inst* i, LiveInterval& iv, Block*, usize) {
         if ((i->op == Op::Copy || i->op == Op::Trunc || i->op == Op::ZExt) && !folded(i->ops[0]->id))
             iv.add_hint(i->ops[0]->id);
+        if (i->op == Op::FFma && is_vec_ty(i->ty) && !folded(i->ops[2]->id))
+            iv.add_hint(i->ops[2]->id);
         if (calls(i) && i->op != Op::MemCopy) iv.fixed_hint = i8(is_fp(i->ty) ? V : 0);
         if (i->op == Op::CallHi) iv.fixed_hint = i8(result_reg(i->ops[0], i));
     }
@@ -1029,10 +1031,11 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         auto width = [&](const Inst* a, const Inst* v) -> i64 {
             Ty mem = a->mem == Ty::None ? v->ty : a->mem;
             if (mem != v->ty || (load && !live(a))) return 0;
+            if (is_vec_ty(mem) && ty_size(mem) == 16) return 16;
             return mem == Ty::I64 || mem == Ty::F64 ? 8 : mem == Ty::I32 || mem == Ty::F32 ? 4 : 0;
         };
         i64 w = width(i, vi);
-        if (!w || width(j, vj) != w || is_fp(vi->ty) != is_fp(vj->ty)) return false;
+        if (!w || width(j, vj) != w || is_fp(vi->ty) != is_fp(vj->ty) || is_vec_ty(vi->ty) != is_vec_ty(vj->ty)) return false;
         auto [bi, oi] = base_off(i->ops[0]);
         auto [bj, oj] = base_off(j->ops[0]);
         if (!bi || bi != bj || (oj != oi + w && oj != oi - w) || bj == i) return false;
@@ -1051,8 +1054,9 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         auto reg = [&](i32 r, bool zero) { return zero ? ZR : u32(r >= V ? r - V : r); };
         u32 first = reg(ri, zi), second = reg(rj, zj);
         if (down) swap(first, second);
-        a_.ins(w == 8 ? ldstp(load, fp, 2, first, second, base, i32(off))
-                      : ldstp_w(load, fp, first, second, base, i32(off)));
+        a_.ins(w == 16 ? ldstp_q(load, 2, first, second, base, i32(off))
+                       : w == 8 ? ldstp(load, fp, 2, first, second, base, i32(off))
+                                : ldstp_w(load, fp, first, second, base, i32(off)));
         paired_ = j;
         return true;
     }
@@ -1217,6 +1221,10 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             case AsmOp::Nop: a_.ins(nop()); break;
             case AsmOp::Rbit: a_.ins(rbit(1, X0, X0)); break;
             case AsmOp::VirtualTimer: a_.ins((arg ? 0xD53BE000u : 0xD53BE040u) | u32(X0)); break;
+            case AsmOp::Blob:
+                for (char c : mod_.strings[arg]) a_.code.push_back(u8(c));
+                break;
+            case AsmOp::NakedBlob: return;
             case AsmOp::Mfence:
             case AsmOp::Barrier: a_.ins(dmb_ish()); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
@@ -1417,6 +1425,26 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             a_.ins(vop3(ops[int(i->op) - int(Op::FAdd)], dbl, d, a, b));
         } else if (lanes && i->op == Op::FSqrt) {
             a_.ins(vfsqrt(dbl, d, F(x, FS0)));
+        } else if (i->op == Op::VPack && i->ty == Ty::V2F64) {
+            u32 a = F(x, FS0), b = F(i->ops[1], FS1);
+            if (d == b && d != a) {
+                a_.ins(fp_unary(FpUnary::Mov, 1, FS2, b));
+                b = FS2;
+            }
+            if (d != a) a_.ins(fp_unary(FpUnary::Mov, 1, d, a));
+            a_.ins(vins_d1_v(d, b));
+        } else if (lanes && i->op == Op::FFma) {
+            u32 a = F(x, FS0), b = F(i->ops[1], FS1), c = F(i->ops[2], FS2);
+            if (d == c) {
+                a_.ins(vfmla(dbl, d, a, b));
+            } else if (d != a && d != b) {
+                a_.ins(vmov(d, c));
+                a_.ins(vfmla(dbl, d, a, b));
+            } else {
+                if (c != FS2) a_.ins(vmov(FS2, c));
+                a_.ins(vfmla(dbl, FS2, a, b));
+                a_.ins(vmov(d, FS2));
+            }
         } else {
             fatal("internal: a64: vector operation '{}' in {}: no NEON form (ir/passes.h target_vector_op)",
                   op_name(i->op), codegen_fn);
@@ -1491,6 +1519,15 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             case Op::FFma: {
                 u32 a = F(x, FS0), b = F(i->ops[1], FS1), c = F(i->ops[2], FS2), d = D(i, FS0);
                 a_.ins(fmadd(dbl_of(i->ty), d, a, b, c));
+                return done(i, d);
+            }
+            case Op::VLane: {
+                u32 r = F(x, FS0), d = D(i, FS0);
+                if (i->imm == 0) {
+                    if (d != r) a_.ins(fp_unary(FpUnary::Mov, 1, d, r));
+                } else {
+                    a_.ins(vdup_d1(d, r));
+                }
                 return done(i, d);
             }
             case Op::FNeg:

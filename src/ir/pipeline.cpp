@@ -466,8 +466,12 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         }
         GATED(loops, reassociate_loop_chains(f));
         reassociate_by_height(f);
-        if (target_has_x86_vector_ops && (isa & Sse2) && slp_vectorize(m, f))
-            eliminate_dead_code(f), checked_dominance(f, "slp");
+        const bool slp = arch_info.arch == Arch::A64 || (target_has_x86_vector_ops && (isa & Sse2));
+        if (slp && any_inst(f, [](const Inst* i) {
+                return i->op == Op::Bitcast && (i->ty == Ty::F64 || i->ty == Ty::F32) && i->ops[0]->op == Op::Load;
+            }))
+            simplify(f), eliminate_dead_code(f);
+        if (slp && slp_vectorize(m, f)) eliminate_dead_code(f), checked_dominance(f, "slp");
         bool floats = has_floats(f);
         if (target_has_x86_vector_ops && (isa & Sse2) && GATED(floats, slp_vectorize_f32x4(m, f)))
             eliminate_dead_code(f), checked_dominance(f, "slp f32x4");
