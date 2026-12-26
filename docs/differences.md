@@ -75,7 +75,6 @@ does not support gives one error (the few noted below throw at run time instead)
 - A program that defines its own `malloc` and `free` gets the library's allocations through them too.
 - `std::vector<bool>` stores one byte per element.
 - `sizeof` of library types differs (`std::string` is 24 bytes).
-- `rbegin()` returns the container's own type, not `std::reverse_iterator<iterator>`.
 - `std::streampos` is a `long`.
 - No C++98 binders (`bind1st`, `mem_fun` ...) or `<strstream>`.
 - `std::regex` is ECMAScript only: a POSIX grammar compiles and throws `std::regex_error` at run time.
