@@ -11519,7 +11519,7 @@ bool Parser::declared_late(u32 sym, const Entry* e, bool probe) {
     u32 at = seq_at(pos_);
     if (at == UINT32_MAX || e->seq <= at) return false;
     for (const Entry& o : table_[sym])
-        if (o.depth == 0 && (o.seq <= at || o.rt)) return false;
+        if (o.depth == 0 && (o.rt || (o.seq <= at && (o.ns == e->ns || ns_rank(o.ns) >= 0)))) return false;
     return !pending(sym) && !runtime_.contains(interner().name(sym));
 }
 
