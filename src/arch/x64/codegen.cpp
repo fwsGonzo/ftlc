@@ -91,6 +91,7 @@ struct Image {
         int top = kind & 1 ? 3 : 7;
         Vec<u8> d(16, 0);
         for (int k = 0; k <= top; ++k) d[k] = k < top ? (abs ? 0xFF : 0) : abs ? 0x7F : 0x80;
+        if (top == 7) std::copy_n(d.begin(), 8, d.begin() + 8);   // (both lanes of a pair)
         return idx = add_pool_global(std::move(d), 16);
     }
 
