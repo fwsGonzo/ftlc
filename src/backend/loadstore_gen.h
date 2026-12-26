@@ -16,6 +16,12 @@ inline bool is_fp(Ty t) { return t == Ty::F64 || t == Ty::F32; }
 inline bool in_v(Ty t) { return is_fp(t) || is_vec_ty(t); }
 inline u32 log2_size(Ty t) { return u32(std::countr_zero(ty_size(t))); }
 inline i32 next_arg(bool fp, u32 (&n)[3]) { return n[fp] < 8 ? i32(n[fp]++) : -1 - i32(n[2]++); }
+// The place of argument k of the call c. macOS passes the variable arguments of its own functions on the stack.
+inline i32 next_call_arg(const Inst* c, usize k, bool fp, u32 (&n)[3]) {
+    if (target_os_macos && c->callee && c->callee->undefined && c->callee->variadic && k >= c->callee->fixed_params)
+        return -1 - i32(n[2]++);
+    return next_arg(fp, n);
+}
 
 enum class Fold : u8 { None, Remat, Fused, Address, Index, Operand, Page, Low };
 inline bool reads_operands(Fold k) { return k != Fold::None && k != Fold::Remat; }
@@ -83,8 +89,10 @@ class LoadStoreGen : public FuncAlloc<Target> {
             for (usize k = 0; k < i->ops.size() && k < 2; ++k) hint(i->ops[k], result_reg(i->ops[0], k ? i->ops[1] : nullptr));
         if (i->op == Op::Call) {
             u32 n[3] = {};
-            for (Inst* o : i->ops)
-                if (i32 r = next_arg(is_fp(o->ty), n); r >= 0) hint(o, arg_reg(is_fp(o->ty), r));
+            for (usize k = 0; k < i->ops.size(); ++k) {
+                Inst* o = i->ops[k];
+                if (i32 r = next_call_arg(i, k, is_fp(o->ty), n); r >= 0) hint(o, arg_reg(is_fp(o->ty), r));
+            }
         }
     }
     void arg_hints() {
@@ -212,7 +220,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
         if (!k || v[k - 1] != c || !(r->ops.empty() || (r->ops.size() == 1 && r->ops[0] == c))) return false;
         if (target_os_macos && c->callee && c->callee->undefined && c->ty == Ty::I32) return false;
         u32 n[3] = {};
-        for (const Inst* o : c->ops) next_arg(is_fp(o->ty), n);
+        for (usize k = 0; k < c->ops.size(); ++k) next_call_arg(c, k, is_fp(c->ops[k]->ty), n);
         return n[2] == 0;
     }
     bool reads_frame(const Inst* i) const {

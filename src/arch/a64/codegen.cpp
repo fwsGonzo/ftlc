@@ -388,7 +388,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             if (i->dead) continue;
             if (i->op == Op::Call) {
                 u32 n[3] = {};
-                for (Inst* o : i->ops) next_arg(is_fp(o->ty), n);
+                for (usize k = 0; k < i->ops.size(); ++k) next_call_arg(i, k, is_fp(i->ops[k]->ty), n);
                 out_area = max<u64>(out_area, 8 * n[2]);
             }
         }
@@ -1169,9 +1169,10 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         save_before_call(i);
         Vec<PMove> moves;
         u32 n[3] = {};
-        for (Inst* o : i->ops) {
+        for (usize k = 0; k < i->ops.size(); ++k) {
+            Inst* o = i->ops[k];
             bool fp = is_fp(o->ty);
-            i32 r = next_arg(fp, n);
+            i32 r = next_call_arg(i, k, fp, n);
             if (r >= 0) {
                 moves.push_back({fp ? V + r : r, loc_of(o), o});
                 continue;
@@ -2049,6 +2050,11 @@ void Executable::begin(IR::Module& m) {
     Function* exit_fn = find_function(m, "__ftl_exit");
     s_->tcb = add_tcb_global(m);
     if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldstp(false, false, 3, 29, 30, SP, -48));
+            a.ins(ldstp(false, false, 2, 19, 20, SP, 16));
+            a.ins(ldst_uimm(3, 0, false, 21, SP, 32));
+        }
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
@@ -2083,6 +2089,14 @@ void Executable::begin(IR::Module& m) {
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, k, 19 + k));
     }
     emit_call(s_->entry, m.main);
+    if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldst_uimm(3, 1, false, 21, SP, 32));
+            a.ins(ldstp(true, false, 2, 19, 20, SP, 16));
+            a.ins(ldstp(true, false, 1, 29, 30, SP, 48));
+            a.ins(ret());
+        }
+    }
     if (exit_fn) emit_call(s_->entry, exit_fn);
     a.ins(brk0());
 }

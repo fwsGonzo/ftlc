@@ -276,6 +276,7 @@ struct Options {
     u8 strict_ansi = 0;
     bool emit_ir = false;
     String emit_function;
+    bool native_libc = false;
     bool time_phases = false;
     bool time_json = false;
     bool strict_std = false;
@@ -1136,6 +1137,7 @@ Options parse_args(int argc, char** argv) {
             else if (l == "assembler-with-cpp") o.lang = Options::Lang::AsmCpp;
             else option_error("'-x %s': expected c, c++, assembler or assembler-with-cpp", l.c_str());
         } else if (a == "--emit-ir") o.emit_ir = true;
+        else if (a == "--native-libc") o.native_libc = true;
         else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
             o.include_dirs.push_back(a.size() > 2 ? a.substr(2) : String(argv[++i]));
         else if (a.starts_with("--embed-dir=") || a.starts_with("--embed-directory=")
@@ -3105,6 +3107,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::c_before_c23 = opt.c_before_c23;
     Ftl::c_stdc_version = opt.c_stdc_version;
     Ftl::gnu89_inline = opt.gnu89_inline;
+    Ftl::native_libc = opt.native_libc;
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
     Ftl::unit_no_char8 = unit_no_char8.empty() ? nullptr : &unit_no_char8;
@@ -3440,7 +3443,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         erase_if(undefined_uses, [](const IR::UndefinedUse& u) { return !u.irf->undefined_called; });
 #if defined(FTL_OS_MACOS)
         if (!undefined_uses.empty() && !opt.assembly) {
-            bool allow_any = !opt.dylibs.empty();
+            bool allow_any = !opt.dylibs.empty() || opt.native_libc;
             Vec<IR::UndefinedUse> still_undef;
             for (const IR::UndefinedUse& u : undefined_uses) {
                 if (auto it = prog.asm_names.find(u.fn); it != prog.asm_names.end()) {
