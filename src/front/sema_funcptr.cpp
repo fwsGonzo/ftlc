@@ -399,17 +399,19 @@ Expr* Parser::member_pointer_at(SrcLoc loc) {
     Type* dcls = nullptr;
     if (is_ident(S_decltype) && peek(1).kind == Tok::LParen) {
         usize j = closer(pos_ + 1);
-        if (toks_[j].kind == Tok::Eof || toks_[j + 1].kind != Tok::ColonColon || toks_[j + 2].kind != Tok::Ident
-            || toks_[j + 3].kind == Tok::ColonColon)
+        if (toks_[j].kind == Tok::Eof || toks_[j + 1].kind != Tok::ColonColon || toks_[j + 2].kind != Tok::Ident)
             return nullptr;
         Type* t;
         {
             Override semi(toks_[j + 1].kind, Tok::Semi);
             t = decl_spec().ty;
         }
-        if (pos_ != j + 1 || !t || !t->is_class()) return rewound(start);
+        if (pos_ != j + 1 || !t) return rewound(start);
+        // Resolve intermediate types in &decltype(x)::value_type::field before parsing the member.
+        if (toks_[j + 3].kind == Tok::ColonColon) t = nested_type(t);
+        if (!t || !t->is_class() || !is(Tok::ColonColon)) return rewound(start);
         dcls = t;
-        pos_ = j;
+        --pos_;
     }
     if (Expr* b = dcls ? nullptr : builtin_member_pointer()) return b;
     usize k = pos_ + 1;
@@ -420,6 +422,8 @@ Expr* Parser::member_pointer_at(SrcLoc loc) {
         if (cxx() && toks_[k + 1].sym == S_operator) break;
         if (cxx() && toks_[k + 2].kind == Tok::Lt)
             if (usize e = angle_end(k + 2, true, true); e && toks_[e].kind != Tok::ColonColon) {
+                // &C::f<T>(x) takes the address of the result, not of the specialization.
+                if (toks_[e].kind == Tok::LParen) return nullptr;
                 targs_at = k + 2;
                 break;
             }
