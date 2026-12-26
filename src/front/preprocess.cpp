@@ -4073,7 +4073,7 @@ struct Preprocessor {
     };
     struct OpenRead {
         UnorderedSet<u32> defined;
-        UnorderedSet<u32> expanded, included;
+        UnorderedSet<u32> expanded, included, shared;
         Vec<Dep> deps;
         UnorderedMap<u64, Vec<String>> dep_keys;
         u32 n, log_from;
@@ -4338,11 +4338,12 @@ struct Preprocessor {
         }
     }
     void share_read(u32 n) {
+        bool top = cond_now() == 0;
+        if (!open_reads.empty() && !open_reads.back().shared.insert(n << 1 | u32(top)).second) return have_read(n);
         if (!open_reads.empty()) reads_inside[open_reads.back().n].push_back(n);
         have_read(n);
         if (auto d = read_deps.find(n); d != read_deps.end())
             for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n);
-        bool top = cond_now() == 0;
         if (!open_reads.empty() && top) read_nested[open_reads.back().n].push_back(n);
         share_seen.resize(read_file.size());
         share_seen[n] = ++share_stamp;
@@ -4450,7 +4451,7 @@ struct Preprocessor {
         unit_reads.insert(n);
         if (!open_reads.empty()) read_log.push_back({read_guard_sym[n], n, 3, {}});
         if (!open_reads.empty() && c == 0) read_nested[open_reads.back().n].push_back(n);
-        open_reads.push_back({{}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
+        open_reads.push_back({{}, {}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
         if (file_state_of(file) == 2
             && none_of(open_reads, [&](const OpenRead& r) { return file_state[read_file[r.n]] == 3; }))
             for (OpenRead& r : open_reads) r.kept = false;
