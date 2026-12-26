@@ -527,6 +527,9 @@ template <class... Ts> struct variant {
   template <unsigned long... I> void __swap_same(variant& o, index_sequence<I...>) {
     ((__i == I && (__ftl_adl_swap(__ftl_alt<I>(*this), __ftl_alt<I>(o)), true)) || ...);
   }
+  template <class F> constexpr auto visit(F&& f) & -> decltype(auto) { return ::visit(static_cast<F&&>(f), *this); }
+  template <class F> constexpr auto visit(F&& f) const& -> decltype(auto) { return ::visit(static_cast<F&&>(f), *this); }
+  template <class F> constexpr auto visit(F&& f) && -> decltype(auto) { return ::visit(static_cast<F&&>(f), static_cast<variant&&>(*this)); }
   void swap(variant& o) noexcept(((is_nothrow_move_constructible_v<Ts> && is_nothrow_swappable_v<Ts>) && ...)) {
     if (o.__i < 0) {
       if (__i >= 0) o.swap(*this);
