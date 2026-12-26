@@ -4894,6 +4894,10 @@ void Parser::declare_pending(u32 sym, int demand) {
     if (demand == 0 || (demand == 1 && lib_prefix_ && !(how & 4))) how &= 1;
     how &= 3;
     if (!how) return;
+    if (how == 1 && unit_langs_ && !prog_.cxx && lang_at(decl_at_[sym] - 1)) {
+        auto more = decl_more_.find(sym);
+        if (more == decl_more_.end() || std::ranges::all_of(more->second, [&](usize p) { return lang_at(p); })) return;
+    }
     bool tmpl = how & 1 && decl_pending_[sym] & 8;
     decl_pending_[sym] &= u8(~(how | (how & 2 ? 4 : 0) | (how & 1 ? 8 : 0)));
     decl_open_ -= !decl_pending_[sym];
