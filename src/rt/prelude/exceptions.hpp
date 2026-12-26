@@ -844,6 +844,15 @@ void __ftl_uncaught() {
   const char* name = __ftl_exc_current(&what);
   __ftl_terminate_report(name, what);
 }
+#if defined(__x86_64__) && defined(__linux__)
+// --emit=jit-image: an exception reached a function the host called.
+[[ftl::hooks(rt_jit_uncaught = __ftl_jit_uncaught)]];
+void __ftl_jit_uncaught() {
+  const char* what = nullptr;
+  const char* name = __ftl_exc_current(&what);
+  __ftl_jit_caught(name, what);
+}
+#endif
 inline terminate_handler get_terminate() noexcept {
   return __ftl_terminate_handler ? __ftl_terminate_handler : &__ftl_terminate_default;
 }

@@ -7250,7 +7250,7 @@ Func* Parser::global_init_func() {
         global_init_->name = interner().intern("__ftl_global_init");
         global_init_->ty = func(void_type, {}, false);
         global_init_->body = mk_stmt(StmtKind::Block, {});
-        global_init_->is_noexcept = global_init_->strict_noexcept = cxx();
+        global_init_->is_noexcept = global_init_->strict_noexcept = cxx() && !jit_image;
         prog_.funcs.push_back(global_init_);
     }
     return global_init_;

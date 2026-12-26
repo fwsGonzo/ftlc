@@ -519,6 +519,31 @@ static void collect_calls(Expr* e, Vec<Func*>& out, const ThrowFilter& tf) {
     }
 }
 
+// An exception that reaches a function the host called is recorded and dropped: the function returns, and the
+// loader reports it.
+void Parser::jit_exceptions() {
+    prog_.has_handlers = catch_all_ = true;
+    Func* f = prog_.jit_landed = internal_func(interner().intern("__ftl_jit_landed"), void_type, {});
+    Override in_f(fn_, f);
+    Override no_check(no_exc_check_, true);
+    SrcLoc loc{};
+    Stmt* b = mk_stmt(StmtKind::Block, loc);
+    auto add = [&](Expr* e) { b->list().push_back(expr_stmt(e, loc)); };
+    if (const Entry* e = hook_entry(HookId::rt_jit_uncaught); e && e->kind == EntryKind::Func)
+        add(call(static_cast<Func*>(e->p), {}, loc));
+    else
+        add(rt_call("__ftl_jit_caught", {int_lit(0, ptr(char_type)), int_lit(0, ptr(char_type))}, loc));
+    add(assign(var_ref(exc_active_, loc), int_lit(0, int_type, loc)));
+    add(exc_unref(var_ref(exc_obj_, loc), var_ref(exc_type_, loc), loc));
+    add(assign(var_ref(exc_obj_, loc), cast(int_lit(0, long_type), ptr(void_type))));
+    Stmt* s = mk_stmt(StmtKind::If, loc);
+    s->expr = bin(ExprKind::Ne, int_type, var_ref(exc_active_, loc), int_lit(0, int_type));
+    s->body = b;
+    f->body = block_of({s}, loc);
+    prog_.roots.push_back(f);
+    drain_lazy();
+}
+
 // Around a function that code of the system's calls: such a call can come from a destructor that runs for an exception,
 // which must not look like the function's own, and one that leaves the function has nowhere to go.
 void Parser::native_exceptions() {

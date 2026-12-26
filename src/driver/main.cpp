@@ -263,6 +263,7 @@ struct Options {
     bool c_before_c23 = false;
     bool gnu89_inline = false;
     bool native_object = false;
+    bool jit_image = false;
     bool compile_only = false;
     bool syntax_only = false;
     u8 test_crash = 0;
@@ -405,6 +406,9 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-o <file>\twrite the program to <file> (default: a.out)\n"
 #if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
      "--native-object\twrite one ELF object for cc -no-pie (requires -o)\n"
+     "--emit=jit-image\twrite code a running program loads (docs/jit.md)\n"
+     "--jit-base=<addr>\twith it: where the code is loaded, below 2 GiB\n"
+     "-Wl,--export=<name>\twith it: export only the functions named\n"
 #endif
      "-c\tcompile only: one .o file per source file\n"
      "-S\twrite an assembly listing (.s)\n"
@@ -890,6 +894,7 @@ Options parse_args(int argc, char** argv) {
     bool verbose = false;
     bool level_given = false;
     bool ssp_given = false;
+    bool jit_base_given = false;
     String wl_export;
     i64 cxx_year = 0;
     int char8 = -1;
@@ -938,6 +943,17 @@ Options parse_args(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
         else if (a == "--native-object" && Ftl::target_is_x64 && Ftl::target_os_linux) o.native_object = true;
+        else if (Ftl::target_is_x64 && Ftl::target_os_linux && a.starts_with("--emit=")) {
+            if (a != "--emit=jit-image") option_error("'%s': expected --emit=jit-image", a.c_str());
+            o.jit_image = true;
+        } else if (Ftl::target_is_x64 && Ftl::target_os_linux && a.starts_with("--jit-base=")) {
+            char* end = nullptr;
+            const char* n = a.c_str() + 11;
+            Ftl::jit_base = std::strtoull(n, &end, 0);
+            if (*end || end == n || Ftl::jit_base % 4096 || Ftl::jit_base < 0x10000 || Ftl::jit_base >= 0x7FFFF000)
+                option_error("'%s': expected an address from 0x10000 to 2 GiB, a multiple of 4096", a.c_str());
+            jit_base_given = true;
+        }
         else if (a == "-c") o.compile_only = true;
         else if (a == "-E") o.preprocess = true;
         else if (a == "-P") o.linemarkers = false;
@@ -1336,9 +1352,17 @@ Options parse_args(int argc, char** argv) {
     }
     if (o.native_object && (o.compile_only || o.assembly || o.preprocess || !o.output_set))
         option_error("--native-object requires -o app.o and a whole program");
-    if (Ftl::target_os_unix && !o.native_object && !wl_export.empty())
+    if (Ftl::target_os_unix && !o.jit_image && !o.native_object && !wl_export.empty())
         option_error("'%s' is an option for WebAssembly%s", wl_export.c_str(),
-                     Ftl::target_is_x64 && Ftl::target_os_linux ? " and --native-object" : ": this ftlc does not write WebAssembly");
+                     Ftl::target_is_x64 && Ftl::target_os_linux ? ", --native-object and --emit=jit-image" : ": this ftlc does not write WebAssembly");
+    if (jit_base_given && !o.jit_image) option_error("--jit-base requires --emit=jit-image");
+    if (o.jit_image) {
+        const char* other = o.compile_only ? "-c" : o.assembly ? "-S" : o.preprocess ? "-E" : o.syntax_only ? "-fsyntax-only"
+            : o.native_object ? "--native-object" : o.emit_ir ? "--emit-ir" : o.link.debug ? "-g" : o.link.dlopen ? "-fdlopen"
+            : o.pgo != Options::Pgo::None || !o.pgo_train.empty() ? "profile-guided options" : nullptr;
+        if (other) option_error("--emit=jit-image cannot be combined with %s", other);
+        if (!o.output_set) option_error("--emit=jit-image requires -o <file>");
+    }
     if (o.native_object && o.link.dlopen)
         option_error("--native-object cannot be combined with -fdlopen (dlopen is the system's there)");
     for (usize k = 0; k < o.inputs.size(); ++k) {
@@ -1965,6 +1989,7 @@ void code_flags(const Options& opt) {
     Ftl::lex_options.optimize = opt.opt_level > 0, Ftl::lex_options.optimize_size = opt.opt_level == 2, Ftl::lex_options.hardened = l.hardened;
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::native_object = opt.native_object;
+    Ftl::jit_image = opt.jit_image;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::dynamic_loading = l.dlopen;
@@ -2965,6 +2990,29 @@ static void live_layout(const Ftl::Program& prog) {
     }
 }
 
+// The functions of --emit=jit-image that the host can ask for: those with external linkage that the program defines,
+// or the ones -Wl,--export names.
+static void jit_exports(Ftl::Program& prog, const Vec<String>& wanted) {
+    using namespace Ftl;
+    StringSet found;
+    for (Func* f : prog.funcs) {
+        while (f->link) f = f->link;
+        if (!f->body || f->runtime || f->lazy || f->dispatcher || f->implicit || f->cls || f->tmpl_inst || f == prog.main
+            || (f->attrs & FnAttr::Internal))
+            continue;
+        String n;
+        append_shown_name(n, interner().name(f->name));
+        if (n.starts_with("__ftl_") || n.contains("(anonymous")) continue;
+        if (wanted.empty() ? f->declared_inline && !f->extern_c : !contains(wanted, n)) continue;
+        if (any_of(prog.jit_exports, [&](const auto& x) { return x.first == f; })) continue;
+        found.insert(n);
+        prog.jit_exports.push_back({f, interner().intern(n)});
+        prog.roots.push_back(f);
+    }
+    for (const String& n : wanted)
+        if (!found.contains(n)) fatal("-Wl,--export={}: no function '{}' is defined", n, n);
+}
+
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
     using namespace Ftl;
@@ -3381,6 +3429,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             prog.host_names[*it][2] = interner().intern(name) + 1;
             if (!contains(prog.roots, *it)) prog.roots.push_back(*it);
         }
+    if (jit_image) jit_exports(prog, opt.exports);
     if (!opt.emit_function.empty() && prog.main) fatal("--emit-function expects source without main");
     if (!prog.main && !parse_setup.main_optional) fatal("undefined reference to 'main'");
     if (!prog.main)
@@ -3710,7 +3759,7 @@ StringView uncached_variable() {
 
 bool cache_key(const Options& opt, int argc, char** argv, const Ftl::BuildCache::Config& cfg, Ftl::Hash128& key,
                Ftl::Hash128& pack) {
-    if (opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
+    if (opt.jit_image || opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only || opt.preprocess || opt.assembly || opt.time_phases
         || opt.time_json || opt.plugin_trace || !opt.facts.empty()
         || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty()
         || opt.fix != Ftl::FixMode::Off)

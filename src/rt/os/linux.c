@@ -261,7 +261,9 @@ int dladdr(const void* addr, Dl_info* info) {
   return __builtin_ftl_dlopen() ? (int)__FTL_DL("dladdr", addr, info, 0, 0) : 0;
 }
 __attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
-  __ftl_dl_say("ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
+  __ftl_dl_say(__builtin_ftl_jit()
+      ? "ftlc: a call through a null pointer, or to a function of the host's whose type FTLC cannot call through a pointer\n"
+      : "ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
   abort();
 }
 struct __ftl_dl_thread {
@@ -1491,5 +1493,46 @@ void __ftl_native_start(void) {
 __attribute__((noinline, cold)) void __ftl_native_no_fn(void) {
   __ftl_dl_say("ftlc: a library called a function pointer of this program's whose type it cannot call\n");
   abort();
+}
+// --emit=jit-image: the loader (src/jit/ftlc_jit.h) fills in the first four words. State in src/jit/jit_image.h.
+struct __ftl_jit_words {
+  long hook, context, fns, n_fns, error;
+  char text[1000];
+};
+struct __ftl_jit_words __ftl_jit_state;
+__attribute__((noinline)) long __ftl_jit_syscall(long n, long a, long b, long c, long d, long e, long f) {
+  if (!__ftl_jit_state.hook) return __builtin_syscall(n, a, b, c, d, e, f);
+  long r[7];
+  r[0] = n, r[1] = a, r[2] = b, r[3] = c, r[4] = d, r[5] = e, r[6] = f;
+  return ((long (*)(long, long*))__ftl_jit_state.hook)(__ftl_jit_state.context, r);
+}
+// The address the host can call for a function pointer of this module's.
+void* __ftl_jit_address(void* p) {
+  unsigned long k = (unsigned long)p - 16;
+  if (k >= (unsigned long)__ftl_jit_state.n_fns) return p;
+  long at = ((long*)__ftl_jit_state.fns)[k];
+  if (!at) {
+    __ftl_dl_say("ftlc: a function pointer passed to the host names a function the host cannot call\n");
+    abort();
+  }
+  return (void*)at;
+}
+void __ftl_jit_fini(void) {
+  if (__ftl_statics_hook) {
+    __ftl_statics_hook();
+    __ftl_statics_hook = 0;
+  }
+  if (__ftl_atexit_hook) __ftl_atexit_hook();
+  if (__ftl_fflush_hook) __ftl_fflush_hook();
+  __ftl_flush();
+}
+void __ftl_jit_caught(const char* type, const char* what) {
+  char* o = __ftl_jit_state.text, *end = o + sizeof __ftl_jit_state.text - 1;
+  if (__ftl_jit_state.error) return;
+  if (!type) type = "an unknown type";
+  for (const char* parts[3] = {type, what ? ": " : "", what ? what : ""}, **p = parts; p < parts + 3; p++)
+    for (const char* s = *p; *s && o < end;) *o++ = *s++;
+  *o = 0;
+  __ftl_jit_state.error = 1;
 }
 #endif

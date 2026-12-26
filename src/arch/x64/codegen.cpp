@@ -9257,6 +9257,29 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(c.a.code.size()), c.frame_bytes, c.spill_slots};
 }
 
+#if defined(FTL_OS_LINUX)
+// mov r11, address; jmp r11 for each function of the host's. The loader writes the address.
+static void append_jit_imports(Image& img, Module& m) {
+    UnorderedMap<StringView, i64> at;
+    for (const Reloc& r : img.link.relocs) {
+        Function* f = r.func;
+        if (!f || !f->undefined || f->text_pos >= 0) continue;
+        auto it = m.host_imports.find(f);
+        if (it == m.host_imports.end()) fatal("internal: '{}' is undefined and not imported", f->name);
+        auto [known, fresh] = at.emplace(it->second.second, 0);
+        if (fresh) {
+            while (img.a.pos() % 16) img.a.byte(0xCC);
+            known->second = i64(img.a.pos());
+            img.a.byte(0x49), img.a.byte(0xBB);
+            img.link.jit_imports.push_back({it->second.second, u32(img.a.pos())});
+            for (int k = 0; k < 8; ++k) img.a.byte(0);
+            img.a.byte(0x41), img.a.byte(0xFF), img.a.byte(0xE3);
+        }
+        f->text_pos = known->second;
+    }
+}
+#endif
+
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
     Image& img = s_->img;
@@ -9267,7 +9290,7 @@ void Executable::write(const char* path) {
     img.a.code.reserve(code);
     prefault(img.a.code.data() + img.a.code.size(), img.a.code.capacity() - img.a.code.size());
     img.link.relocs.reserve(relocs);
-    emit_start(img, m, opts_.stack_protector != 0);
+    if (!jit_image) emit_start(img, m, opts_.stack_protector != 0);
     img.link.debug = opts_.debug, img.link.input = opts_.input, img.link.cxx = opts_.cxx;
     img.link.symbols = opts_.symbols;
     if (opts_.debug) {
@@ -9284,6 +9307,9 @@ void Executable::write(const char* path) {
     }
 #if defined(FTL_OS_WINDOWS)
     append_host_thunks(img, m);
+#endif
+#if defined(FTL_OS_LINUX)
+    if (jit_image) append_jit_imports(img, m);
 #endif
     img.link.code = img.a.code.data(), img.link.code_size = img.a.code.size();
     write_executable(path, img.link, m);

@@ -4117,6 +4117,18 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (Expr* e = gcc_builtin(name, loc)) return e;
     if (name == "__builtin_syscall") {
         auto a = call_args();
+        // The code generator replaces the bodies of these, but for the first; the system call keeps them from
+        // being inlined.
+        static constexpr StringView direct[] = {
+            "__ftl_jit_syscall", "setjmp", "longjmp", "sigsetjmp", "__ftl_sig_tramp", "__ftl_vdso_call",
+            "__ftl_fnptr_raw", "__ftl_fnptr_raw_wide", "__ftl_dl_call", "__ftl_dl_entry", "__ftl_host_entry",
+            "__ftl_clone", "__ftl_spawn_clone"};
+        if (jit_image && !(fn_ && fn_->runtime && contains(direct, interner().name(fn_->name)))) {
+            if (a.size() > 7) fatal(loc, "__builtin_syscall takes a number and at most six arguments");
+            for (Expr*& x : a) x = cast(x, long_type);
+            while (a.size() < 7) a.push_back(int_lit(0, long_type, loc));
+            return call(rt("__ftl_jit_syscall"), std::move(a), loc);
+        }
         Expr* e = mk(ExprKind::Syscall, long_type, loc);
         for (Expr* x : a) e->args().push_back(cast(x, long_type));
         return e;
@@ -4295,6 +4307,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     if (nullary("__builtin_ftl_optimizing")) return int_lit(lex_options.optimize ? 1 : 0, bool_type, loc);
     if (nullary("__builtin_ftl_cxx26")) return int_lit(lex_options.cxx26 ? 1 : 0, bool_type, loc);
     if (nullary("__builtin_ftl_dlopen")) return int_lit(dynamic_loading, int_type, loc);
+    if (nullary("__builtin_ftl_jit")) return int_lit(jit_image, int_type, loc);
     if (nullary("__builtin_ftl_native_object")) return int_lit(native_object, int_type, loc);
     if (nullary("__builtin_ftl_stack_protector")) return int_lit(stack_protector, int_type, loc);
     if (nullary("__builtin_ftl_hardened")) {

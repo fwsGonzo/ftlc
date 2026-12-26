@@ -40,6 +40,10 @@ cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
   makes the next link miss.
 - Threads and `dlopen` are the system's. The option does not go with `-fdlopen`, `-c`, `-S` or `-E`.
 
+## Compiling while a program runs (experimental)
+
+A program can load FTLC and call what it compiles: see [FTLC as a JIT](../jit.md).
+
 ## Shared libraries (`-fdlopen`, experimental)
 
 With `-fdlopen` the executable starts through glibc's loader, so `dlopen`, `dlsym`, `dlclose`, `dlerror` and `dladdr`

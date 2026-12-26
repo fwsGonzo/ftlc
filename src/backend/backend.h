@@ -150,6 +150,7 @@ struct LinkImage {
     bool cxx = true;
     const char* input = nullptr;
     Vec<FuncDebug> funcs;
+    Vec<Pair<String, u32>> jit_imports;   // where in the code the address of a host function goes
 #if defined(FTL_OS_WINDOWS)
     Vec<ImportLibrary> imports;
     Vec<Pair<String, u32>> exports;

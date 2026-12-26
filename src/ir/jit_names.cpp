@@ -1,7 +1,7 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-// Calls between FTLC's code and another compiler's (the host's): the
+// Calls between FTLC's code and another compiler's (the host's): the program a --emit=jit-image is loaded into, or the
 // libraries of --native-object and -fdlopen. Both sides of such a call follow the System V ABI, which differs from
 // FTLC's own only for classes: FTLC passes the address of a copy.
 
@@ -18,6 +18,7 @@ struct HostValue {
     SmallVec<u8, 2> offsets;
     const Type* ty = nullptr;
     Kind kind = None;
+    bool code = false;           // a pointer to a function
 };
 
 bool has_destructor(const Type* t) {
@@ -40,6 +41,7 @@ const char* host_value(Type* t, HostValue& v) {
     if (t->mem_of) return "a pointer to a member";
     if (t->is_scalar()) {
         v.kind = HostValue::Scalar;
+        v.code = t->is_ptr() && t->base->kind == TypeKind::Func;
         return nullptr;
     }
     if (!t->is_struct()) return "a type the host cannot pass by value";
@@ -82,7 +84,7 @@ HostSignature host_signature(const Func* f) {
     for (usize k = f->ty->base->is_aggregate(); k < f->ty->params.size(); ++k) {
         HostValue v;
         if (const char* why = host_value(f->ty->params[k], v)) return refuse("takes ", why), s;
-        s.plain &= v.kind == HostValue::Scalar;
+        s.plain &= v.kind == HostValue::Scalar && !(v.code && jit_image);
         s.params.push_back(std::move(v));
     }
     return s;
@@ -150,7 +152,9 @@ struct JitNames {
     const Program& prog;
     Module& mod;
     Function* (*irf_of)(const Func*);
+    Function* landed = nullptr;
     Function *enter = nullptr, *leave = nullptr;
+    Function* address = nullptr;   // or null: function pointers are addresses already
     UnorderedMap<const Func*, Function*> entries;
 
     // What the host calls: takes its arguments as the ABI has them and ends an exception f let out.
@@ -223,8 +227,10 @@ struct JitNames {
         c->callee = f;
         for (Inst* o : ops) c->ops.push_back(o);
         if (f->undefined) mark_narrow(c, s.ret.ty);
+        if (landed) g.call(landed, Ty::None);
         if (kept) g.call(leave, Ty::None, {kept});
         if (s.ret.kind == HostValue::Scalar) {
+            if (s.ret.code && address) c = g.call(address, Ty::I64, {c});
             w->ret_ty = f->ret_ty, w->ret_bool = f->ret_bool;
             g.b.make(Op::Ret, Ty::None, {c});
         } else if (s.ret.kind == HostValue::Memory) {
@@ -269,6 +275,7 @@ struct JitNames {
             const HostValue& v = s.params[k];
             Inst* a = in[k + hidden];
             if (v.kind == HostValue::Scalar) {
+                if (v.code && address) a = g.call(address, Ty::I64, {a});
                 bool fits = regs.takes(v, a->ty);
                 if (!fits && a->ty == Ty::F32) a = g.b.make(Op::Bitcast, Ty::I32, {a});
                 else if (!fits && a->ty == Ty::F64) a = g.b.make(Op::Bitcast, Ty::I64, {a});
@@ -359,10 +366,55 @@ static void lower_native_names(const Program& prog, JitNames& names, const Vec<P
 void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const Func*),
                      const Vec<Pair<Func*, Func*>>& undefined) {
     JitNames names{prog, mod, irf_of};
+    if (jit_image) names.address = irf_of(prog.jit_address);
     UnorderedSet<const Func*> through;
     for (auto [f, user] : undefined)
         if (prog.by_address.contains(f) && through.insert(f).second) names.by_address(f, irf_of(f));
-    if (native_object) lower_native_names(prog, names, undefined);
+    if (native_object) return lower_native_names(prog, names, undefined);
+    if (!jit_image) return;
+    if (prog.jit_landed) names.landed = irf_of(prog.jit_landed);
+    UnorderedSet<const Func*> seen;
+    UnorderedMap<String, const Func*> named;
+    auto shown = [](const Function* f) {
+        String n;
+        append_shown_name(n, f->name);
+        return n;
+    };
+    for (auto [f, user] : undefined) {
+        if (!seen.insert(f).second || prog.by_address.contains(f)) continue;
+        Function* irf = irf_of(f);
+        String n = shown(irf);
+        if (!named.emplace(n, f).second)
+            fatal(f->loc, "'{}' names two functions of the host's: give them names of their own (extern \"C\")", n);
+        HostSignature s = host_signature(f);
+        if (!s.why.empty()) fatal(f->loc, "'{}' is a function of the host's: FTLC cannot call one that {}", n, s.why);
+        if (s.plain) mod.host_imports[irf] = {"", n};
+        else irf->name = n, names.import(f, irf, s);
+    }
+    named.clear();
+    for (auto [f, sym] : prog.jit_exports) {
+        String n(interner().name(sym));
+        HostSignature s = host_signature(f);
+        Module::JitExport x{nullptr, n, {}};
+        if (!s.why.empty()) x.why = "it " + s.why;
+        else x.f = names.entry(f, s);
+        if (!named.emplace(n, f).second) {
+            for (Module::JitExport& e : mod.jit.exports)
+                if (e.name == n) e.f = nullptr, e.why = "it is overloaded: give it a name of its own (extern \"C\")";
+            continue;
+        }
+        mod.jit.exports.push_back(std::move(x));
+    }
+    for (const Func* f : prog.fn_by_id) {
+        while (f->link) f = f->link;
+        HostSignature s;
+        bool callable = (!f->cls || f->is_static) && (!f->runtime || f->c_runtime) && !f->dispatcher;
+        if (callable) s = host_signature(f);
+        mod.fn_entries.push_back(callable && s.why.empty() ? names.entry(f, s) : nullptr);
+    }
+    HostSignature none;
+    mod.jit.init = names.entry(prog.main, none);
+    mod.jit.fini = irf_of(prog.jit_fini);
 }
 
 }

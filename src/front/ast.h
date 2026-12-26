@@ -785,9 +785,11 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<Pair<Func*, u32>> jit_exports;
     Vec<u32> asm_defs;                       // the symbols that assembly defines
     Vec<Func*> fn_by_id;                     // of a program whose function pointers other code calls
     UnorderedSet<const Func*> by_address;    // Parser::call_by_address
+    Func *jit_landed = nullptr, *jit_address = nullptr, *jit_fini = nullptr;
     Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
     UnorderedMap<const Func*, u32> asm_names;
 

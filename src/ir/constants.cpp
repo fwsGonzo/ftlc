@@ -494,7 +494,7 @@ void fold_unwritten_globals(Module& m) {
     for (usize g = 0; g < n; ++g) {
         const auto& name = m.globals[g].name;
         if (name == "environ" || name == "__ftl_envp" || name == "__ftl_tls_info" || name == "__ftl_dl_dlsym"
-            || name == "__ftl_native_fns")
+            || name == "__ftl_jit_state" || name == "__ftl_native_fns")
             written[g] = taken[g] = 1;
         if (m.globals[g].imported) written[g] = taken[g] = 1;
         if (m.globals[g].readonly) written[g] = 0;

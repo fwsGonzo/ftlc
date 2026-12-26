@@ -3290,6 +3290,7 @@ class Parser {
     );
     Vec<Stmt*> fn_try_prefix_;
     void finish_exceptions();
+    void jit_exceptions();
     void native_exceptions();
     Func* call_by_address(Func* d, Type* ret);
     String exc_type_name(Type* t);

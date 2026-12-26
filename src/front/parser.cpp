@@ -97,6 +97,10 @@ Program Parser::run() {
             prog_.globals.erase(it), prog_.globals.push_back(g);
     if (diag_errors()) diag_finish();
     prog_.roots.push_back(rt(HookId::rt_exit));
+    if (jit_image) {
+        for (const char* f : {"__ftl_jit_syscall", "__ftl_jit_address", "__ftl_jit_fini"}) prog_.roots.push_back(rt(f));
+        prog_.jit_address = rt("__ftl_jit_address"), prog_.jit_fini = rt("__ftl_jit_fini");
+    }
     if (native_object)
         for (Func* f : {rt("__ftl_native_start"), prog_.native_no_fn = rt("__ftl_native_no_fn")}) prog_.roots.push_back(f);
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
@@ -154,6 +158,7 @@ Program Parser::run() {
             use(prog_.uncaught);
             drain_lazy();
         }
+        if (jit_image) jit_exceptions();
         if (native_object) native_exceptions();
         finish_exceptions();
     }
@@ -162,8 +167,14 @@ Program Parser::run() {
         prog_.ubsan = rt(HookId::rt_ubsan);
         drain_lazy();
     }
-    for (Func* f : prog_.funcs)
-        if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (jit_image) {
+        // The module's constructors run from here; a main of the program's is a function like any other.
+        prog_.main = internal_func(interner().intern("__ftl_jit_init"), int_type, {});
+        prog_.main->body = block_of({return_of(int_lit(0, int_type), {})}, {});
+    } else {
+        for (Func* f : prog_.funcs)
+            if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    }
     if (Func* m = prog_.main; m && (unit_langs_ ? m->c_linkage != 1 : cxx()) && !m->cls && !m->ns
         && m->ty->base->kind != TypeKind::Int)
         fatal(m->loc, "'main' must return 'int'");
@@ -267,8 +278,9 @@ Program Parser::run() {
         } else b->list() = {init, prog_.main->body};
         prog_.main->body = b;
     }
-    for (Func* f : prog_.funcs)
-        if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (!jit_image)
+        for (Func* f : prog_.funcs)
+            if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
     if (native_object && prog_.main)
         prog_.main->body = block_of({expr_stmt(call(rt("__ftl_native_start"), {}, prog_.main->loc), prog_.main->loc),
                                      prog_.main->body}, prog_.main->loc);
@@ -293,6 +305,11 @@ Program Parser::run() {
             // (An undefined weak function's address is null.)
             if (f->body || (c_name && !f->runtime && !f->ty->variadic && !(f->attrs & FnAttr::Weak))) prog_.roots.push_back(f);
         }
+    }
+    if (jit_image) {
+        prog_.fn_by_id = func_by_id_;
+        for (Func* f : func_by_id_)
+            if (!f->runtime || f->c_runtime) prog_.roots.push_back(f);
     }
     return std::move(prog_);
 }

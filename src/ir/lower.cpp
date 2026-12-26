@@ -487,7 +487,7 @@ class Lowerer {
         for (auto [g, u] : undefined) {
             Function* irf = LowerShared::node_of(g).irf;
             irf->undefined = true;
-            if (prog.by_address.contains(g)) continue;
+            if (jit_image || prog.by_address.contains(g)) continue;
             if (g->runtime && target_host_function(irf->name)) continue;
             constexpr StringView libc = "__ftl_libc_";
             if (native_object && g->runtime && irf->name.starts_with(libc))
@@ -1819,7 +1819,7 @@ class Lowerer {
             Block* saved = cur_;
             fn_landing_ = new_block();
             set_block(fn_landing_);
-            if ((is_main(src_) || src_->strict_noexcept)
+            if (((is_main(src_) && !jit_image) || src_->strict_noexcept)
                 && prog_.uncaught) {
                 emit(Op::Call, Ty::None)->callee = func_of(prog_.uncaught);
             }

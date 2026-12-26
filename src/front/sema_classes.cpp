@@ -8933,7 +8933,7 @@ void Parser::wrap_main_for_statics() {
     Func* user = prog_.main;
     user->name = interner().intern("main.user");
     Func* w = arena().make<Func>();
-    w->name = interner().intern("main");
+    w->name = interner().intern(jit_image ? "__ftl_jit_init" : "main");
     w->ty = user->ty;
     w->loc = user->loc;
     prog_.funcs.push_back(w);

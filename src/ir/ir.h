@@ -808,6 +808,14 @@ struct Module {
     u64 max_memory = 0;
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
+    struct JitExport {
+        Function* f;
+        String name, why;   // why: what keeps the host from calling it (f is null)
+    };
+    struct {
+        Vec<JitExport> exports;
+        Function *init = nullptr, *fini = nullptr;
+    } jit;
     i64 fn_ids = 0;
     Vec<Function*> fn_entries;   // what the host calls for a function pointer, by its number from first_fn; or null
     Vec<i32> const_pool;

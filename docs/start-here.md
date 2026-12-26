@@ -45,4 +45,5 @@ This compiles and runs it; an unchanged file is not compiled again. A file whose
 - [Diagnostics, warnings and fixes](diagnostics.md)
 - [Library additions](library.md): FTLC's own headers and names, beyond the standard.
 - [Targets](targets.md), [plugins](plugins.md), [install, upgrade, remove](install.md), [build from source](build.md)
+- [FTLC as a JIT](jit.md): compile and call C and C++ from a running program.
 - [For coding agents](agents.md), [changes](changes.md)

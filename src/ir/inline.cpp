@@ -2744,7 +2744,11 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         work.push_back(g);
     };
     for (const auto& [w, name] : m.host_exports) visit(w);
+    for (const auto& x : m.jit.exports)
+        if (x.f) visit(x.f);
     for (Function* f : m.fn_entries)
+        if (f) visit(f);
+    for (Function* f : {m.jit.init, m.jit.fini})
         if (f) visit(f);
   again:
     while (!work.empty()) {
