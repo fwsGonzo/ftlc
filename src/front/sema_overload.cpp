@@ -967,19 +967,22 @@ bool Parser::list_fits_aggregate(Expr* a, Type* b) {
         if (!fe->is_integer() || fe->size > 4) break;
         if (Types::unqual(x->ty->base)->size != fe->size) return false;
     }
-    for (usize i = 0; i < sd->fields.size(); ++i) {
-        const Field& f = sd->fields[i];
+    for (const Field& f : sd->fields)
         if (f.anon_of || f.bit_width || f.ty->kind == TypeKind::Array) return true;
-        if (!f.ty->is_class() || i >= a->args().size()) continue;
+    for (usize i = 0; i < a->args().size(); ++i) {
+        if (i == sd->fields.size()) return false;
         Expr* x = a->args()[i];
+        Type* ft = sd->fields[i].ty;
         if (x->kind == ExprKind::Desig) return true;
-        if (x->kind != ExprKind::InitList && !(x->ty && x->ty->is_class() && same_type(x->ty, f.ty))
-            && !has_user_ctor(f.ty))
-            return true;
+        if (!ft->is_class()) {
+            if (simple_elem_mismatch(x, ft)) return false;
+            if (x->kind != ExprKind::InitList && x->ty->is_class() && !in_runtime() && !converts(x, ft)) return false;
+            continue;
+        }
+        if (x->kind == ExprKind::InitList || in_runtime() || converts(x, ft)) continue;
+        // Its first member can take x (brace elision): what the rest of the list initializes is not known here.
+        return !has_user_ctor(ft) && !ft->sd->polymorphic && !ft->sd->fields.empty();
     }
-    if (a->args().size() > sd->fields.size()) return false;
-    for (usize i = 0; i < a->args().size(); ++i)
-        if (simple_elem_mismatch(a->args()[i], sd->fields[i].ty)) return false;
     return true;
 }
 
