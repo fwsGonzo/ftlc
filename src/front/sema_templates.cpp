@@ -4996,8 +4996,8 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
                        || (!a.ty && !a.tt && !a.obj && a.vph == 2) || (a.tt && a.tt->ttp_index >= 0);
                });
     if (dep) {
-        // Preserve defaults in dependent template-ids for partial specialization ordering.
-        if (in_pattern_ && args.size() < td->params.size() && td->params[args.size()].dflt_pos) {
+        if (args.size() < td->params.size() && in_pattern_ && !in_runtime() && !td->runtime && td->params[args.size()].dflt_pos
+            && !td->params.back().is_pack) {   // P<A> with a default is P<A, default>
             Vec<TArg> full;
             if (softly([&] { return (full = template_args(td, args)), true; }, true)) args = std::move(full);
         }
