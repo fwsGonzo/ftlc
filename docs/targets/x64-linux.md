@@ -14,6 +14,23 @@ Stable: the main target, the most optimized and the most tested.
   shows names and lines, and locals, arguments and class members print; library types such as `std::vector` show
   their raw fields.
 
+## Linking with C libraries (`--native-object`, experimental)
+
+`--native-object` compiles a whole program, all its source files together, into one ELF object that the system's linker
+links with prebuilt C libraries:
+
+```sh
+ftlc --native-object main.cpp -o main.o
+cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
+```
+
+- An undefined function with C linkage comes from the libraries. It takes and returns numbers and data pointers of at most
+  8 bytes; pass a struct by pointer.
+- A function pointer of FTLC's is a number, not an address. To give a library a callback, name a function with
+  `__attribute__((export_name("name")))`, link with `-Wl,--export-dynamic-symbol=name` and pass `dlsym(nullptr, "name")`;
+  `tests/native_object/callback.cpp` does so.
+- Threads and `dlopen` are the system's. The option does not go with `-fdlopen`, `-c`, `-S` or `-E`.
+
 ## Shared libraries (`-fdlopen`, experimental)
 
 With `-fdlopen` the executable starts through glibc's loader, so `dlopen`, `dlsym`, `dlclose`, `dlerror` and `dladdr`

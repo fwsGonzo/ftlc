@@ -1142,8 +1142,10 @@ Options parse_args(int argc, char** argv) {
             else if (l == "assembler-with-cpp") o.lang = Options::Lang::AsmCpp;
             else option_error("'-x %s': expected c, c++, assembler or assembler-with-cpp", l.c_str());
         } else if (a == "--emit-ir") o.emit_ir = true;
-        else if (a == "--native-libc") o.native_libc = true;
-        else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
+        else if (a == "--native-libc") {
+            if (!Ftl::target_os_macos) option_error("FTLC does not support '%s' on this target", a.c_str());
+            o.native_libc = true;
+        } else if (a.starts_with("-I") && (a.size() > 2 || i + 1 < argc))
             o.include_dirs.push_back(a.size() > 2 ? a.substr(2) : String(argv[++i]));
         else if (a.starts_with("--embed-dir=") || a.starts_with("--embed-directory=")
                  || (a == "--embed-directory" && i + 1 < argc)) {
