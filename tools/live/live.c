@@ -166,10 +166,10 @@ static int metadata(Layout *layout, const char *r) {
 }
 
 void *compile_cell(const char *source, int slot) {
-    return compile_record(source,slot,NULL);
+    return compile_record(source,slot,NULL,NULL);
 }
 
-void *compile_record(const char *source, int slot, Layout *layout) {
+void *compile_record(const char *source, int slot, Layout *layout, CallSite *site) {
     if (layout) memset(layout,0,sizeof *layout);
     FILE *f = fopen(input, "w");
     if (!f) return NULL;
@@ -200,6 +200,13 @@ void *compile_record(const char *source, int slot, Layout *layout) {
         ok = n && n % 4 == 0 && feof(f);
         fclose(f);
         for (char *r = strtok(records, "\n"); ok && r; r = strtok(NULL, "\n")) {
+            if (site && !strncmp(r,"call ",5)) {
+                CallSite c={.target=site->target};
+                char callee[96];
+                if (sscanf(r,"call %u %95s %u %u %95s",&c.at,callee,&c.start,&c.size,c.caller)==5 &&
+                    !strcmp(callee,c.target) && c.start<=c.at && c.at+4<=c.start+c.size && c.start+c.size<=n)
+                    *site=c;
+            }
             if (layout && (!strncmp(r,"layout ",7) || !strncmp(r,"field ",6))) {
                 ok = metadata(layout,r);
                 if (!ok) fprintf(stderr,"Unsupported live layout: %s\n",r);

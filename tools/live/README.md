@@ -55,6 +55,18 @@ Run `tools/live/run sunfall`. The ship flies and shoots automatically until you 
 
 The number keys select actual C files, [pulse.c](sunfall/pulse.c), [vortex.c](sunfall/vortex.c) and [mirror.c](sunfall/mirror.c). FTLC compiles the selected file together with [game.c](sunfall/game.c) and your velocity expression. Try changing the Vortex angular speed from 0.95 to -1.8 and saving while it runs. The host watches game.c, the selected file, art.h, state.h and frame.c. The version counter advances on successful swaps. A compile error leaves the last valid code running. Check the terminal for diagnostics and correct the source or expression.
 
+### Watch a new function execute
+
+Run `tools/live/run proof-sunfall` with a freshly rebuilt compiler from this branch. Leave the controls alone until the third version loads. [The script](sunfall/proof/demo.sh) uses a temporary copy. After the window opens, it generates a fresh function name and adds a route array, a visited field, a traversal and its drawing code. The starting game and host contain neither selection algorithm. The script uses prepared C examples.
+
+1. A [distance comparison](sunfall/proof/nearest.c) connects nearby shots one at a time.
+2. A deliberate undeclared name prevents compilation. The source panel shows the submitted edit while the live call count continues on version 2.
+3. A [cross product](sunfall/proof/hull.c) selects points on the outer boundary of the same evolving swarm.
+
+For an unscripted test, edit the temporary `choose.c` path printed in the terminal after version 3. Keep the function name, signature, noinline attribute and trace call. Try replacing the body after `trace_call();` with `return a->y < b->y;` and save. The temporary copy disappears when you close the game.
+
+The compiler reports the caller's name, start, length and call offset. The [trace callback](sunfall/proof/trace.h) checks that the actual return PC is four bytes after that offset in the active image and that the instruction there is ARM64 BL. Its count measures calls to the hook, not frames. The local trampoline preserves the link register. The panel compares 32-bit words at corresponding offsets in consecutive verified implementations. Relocation and register changes can also affect that count. A changed address by itself only demonstrates the loader swapped buffers.
+
 ### Live graphics and changing structs
 
 Rebuild the compiler if you used an earlier revision. Sunfall requires live record metadata from this fork. Run `tools/live/run demo-sunfall` for a scripted example. [demo.sh](sunfall/demo.sh) edits a temporary copy over about nine seconds. The scenery changes, four drones appear, and the shot pool grows. An intentional type mismatch produces an edit error. The game keeps playing and the script restores the compatible declaration. Escape closes the window.

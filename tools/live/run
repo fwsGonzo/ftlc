@@ -7,16 +7,17 @@ case ${1:-repl} in
     repl)
         clang -std=c17 -Wall -Wextra live.c repl.c -ledit -o "$tmp/repl"
         "$tmp/repl" ;;
-    sunfall|test-sunfall|demo-sunfall)
+    sunfall|test-sunfall|demo-sunfall|proof-sunfall)
         cd sunfall
         clang -std=c17 -Wall -Wextra ../live.c host.c $(pkg-config --cflags --libs raylib) -o "$tmp/sunfall"
         case "$1" in
             sunfall) "$tmp/sunfall" ;;
             test-sunfall) "$tmp/sunfall" test ;;
+            proof-sunfall) sh proof/demo.sh "$tmp/sunfall" ;;
             demo-sunfall) sh demo.sh "$tmp/sunfall" ;;
         esac ;;
     game|test-game)
         clang -std=c17 -Wall -Wextra live.c game_host.c $(pkg-config --cflags --libs raylib) -o "$tmp/game"
         if [ "$1" = game ]; then "$tmp/game"; else sh ../../tests/live-game.sh "$tmp/game"; fi ;;
-    *) echo "usage: $0 [repl|game|test-game|sunfall|test-sunfall|demo-sunfall]" >&2; exit 2 ;;
+    *) echo "usage: $0 [repl|game|test-game|sunfall|test-sunfall|demo-sunfall|proof-sunfall]" >&2; exit 2 ;;
 esac

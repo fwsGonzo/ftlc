@@ -34,4 +34,10 @@ typedef struct {
     unsigned size, align, n;
     LiveField fields[256];
 } Layout;
-void *compile_record(const char *source, int slot, Layout *layout);
+// Optional single-site trace for an imported function.
+typedef struct {
+    const char *target;
+    char caller[96];
+    unsigned at, start, size;
+} CallSite;
+void *compile_record(const char *source, int slot, Layout *layout, CallSite *site);

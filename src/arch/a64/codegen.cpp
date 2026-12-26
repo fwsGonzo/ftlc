@@ -2080,7 +2080,10 @@ static void write_c_cell(const char* path, IR::Module& m, StringView name) {
         for (const auto& c : static_cast<FuncCode*>(f->code)->calls) {
             u32 at = u32(f->text_pos) + c.at;
             if (c.target->text_pos < 0) {
-                std::printf("call %u %s\n", at, c.target->name.c_str());
+                // Include the caller's range so a host callback can verify its return address.
+                const auto& body = static_cast<FuncCode*>(f->code)->a.code;
+                std::printf("call %u %s %u %u %s\n", at, c.target->name.c_str(), u32(f->text_pos),
+                            u32(body.size()), f->name.c_str());
                 continue;
             }
             i64 off = c.target->text_pos - at;

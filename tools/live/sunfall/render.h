@@ -84,13 +84,20 @@ static Font load_font(const char *name) {
     return f;
 }
 
+#include "proof/panel.h"
+
 static void play(void) {
     SetTraceLogLevel(LOG_WARNING);
     SetConfigFlags(FLAG_MSAA_4X_HINT);
-    InitWindow(1200,780,"SUNFALL   /   FTLC live C");
+    InitWindow(tracing?1440:1200,780,"SUNFALL   /   FTLC live C");
     if (!IsWindowReady()) exit(1);
     title=load_font("/System/Library/Fonts/Supplemental/Arial Black.ttf");
     body=load_font("/System/Library/Fonts/Supplemental/Arial Bold.ttf");
+    if (tracing) {
+        mono=load_font("/System/Library/Fonts/Supplemental/Courier New Bold.ttf");
+        printf("window ready pid=%d\n",getpid());
+        fflush(stdout);
+    }
     SetTargetFPS(60);
     int pick=1,paused=0;
     double poll=0;
@@ -121,10 +128,13 @@ static void play(void) {
         }
         BeginDrawing();
         ClearBackground(BLACK);
+        if (tracing) BeginMode2D((Camera2D){.offset={0,76},.zoom=0.78f});
         invoke(DRAW);
         overlay(&io,pick,paused);
+        if (tracing) {EndMode2D(); panel(pick);}
         EndDrawing();
     }
+    if (tracing) UnloadFont(mono);
     UnloadFont(title);
     UnloadFont(body);
     CloseWindow();

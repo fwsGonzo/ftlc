@@ -9,6 +9,8 @@ static char *pending;
 static int slot;
 static Frame ready;
 static Layout next_layout;
+static const char *trace_target;
+static CallSite site, next_site;
 static int (*install)(Frame, const Layout *);
 static atomic_bool done;
 
@@ -21,7 +23,8 @@ static void *compile_frame(void *unused) {
     for (int i=0;i<count;++i) fprintf(out, "%s\n", symbols[i].decl);
     fprintf(out, "#line 1 \"%s\"\n%s\n", source_name, pending);
     fclose(out);
-    ready = compile_record(src, slot, &next_layout);
+    next_site=(CallSite){.target=trace_target};
+    ready = compile_record(src, slot, &next_layout, trace_target ? &next_site : NULL);
     free(src);
     atomic_store(&done, 1);
     return NULL;
@@ -39,6 +42,7 @@ static int load_first(const char *name, char *initial) {
     compile_frame(NULL);
     if (ready && install && !install(ready,&next_layout)) return 0;
     run = ready;
+    site = next_site;
     version = 1;
     return run != NULL;
 }
@@ -49,7 +53,7 @@ static int publish(void) {
     busy = 0;
     if (ready && install && !install(ready,&next_layout)) ready = NULL;
     rejected = !ready;
-    if (ready) { run = ready; active = slot; ++version; }
+    if (ready) { run = ready; site = next_site; active = slot; ++version; }
     return 1;
 }
 
