@@ -28,6 +28,7 @@ struct DataFix {
     i64 addend;
     bool is_string;
     RelocKind kind;
+    IR::Function* func = nullptr;
 };
 void mov_addr(A64Asm& a, Vec<DataFix>& fixes, u32 r, i32 index, bool is_string, bool tls) {
     if (target_os_macos && !tls) {
@@ -308,7 +309,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             }
         for (Block* b : f_.blocks)
             for (Inst* g : b->insts) {
-                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g)
+                if (g->dead || g->op != Op::GlobalAddr || g->func_addr || g->imm < 0 || tls_global(g)
                     || skip_[g->id] != Fold::None || uses_[g->id].size() != 1)
                     continue;
                 Inst* u = uses_[g->id][0];
@@ -522,6 +523,12 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             case Op::FConst: return a_.mov_imm(1, r, fp_bits(v->fimm, v->ty == Ty::F32));
             case Op::StrAddr: return data_addr(r, i32(v->imm), true);
             case Op::GlobalAddr:
+                if (v->func_addr) {
+                    out_.data.push_back({u32(a_.pos()), -1, 0, false, RelocKind::A64AdrPage21, v->callee});
+                    a_.ins(0x90000000u | r);
+                    out_.data.push_back({u32(a_.pos()), -1, 0, false, RelocKind::A64Lo12, v->callee});
+                    return a_.ins(add_imm(1, r, r, 0));
+                }
                 if (tls_global(v)) {
                     u32 t = LR;
                     if constexpr (target_os_macos) {
@@ -826,7 +833,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         i32 global = -1;
     };
     bool paged(const Inst* g) const {
-        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g)
+        return g->op == Op::GlobalAddr && !g->func_addr && g->imm >= 0 && !tls_global(g)
             && (skip_[g->id] == Fold::Remat || skip_[g->id] == Fold::Page);
     }
     Addr page(const Inst* g, i64 k) {
@@ -2207,9 +2214,9 @@ void Executable::write(const char* path) {
     Vec<u8> text = std::move(s_->entry.a.code);
     auto add = [&](usize base, const Vec<DataFix>& data, const Vec<CallFix>& calls, const IR::Function* f) {
         for (const DataFix& d : data) {
-            i32 index = d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
+            i32 index = d.func ? -1 : d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
             link.relocs.push_back({u32(base + d.at), d.kind,
-                                   d.is_string, index, d.addend});
+                                   d.is_string, index, d.addend, d.func});
         }
         for (const CallFix& c : calls)
             link.relocs.push_back({u32(base + c.at), RelocKind::A64Call26, false, -1, 0, c.target});

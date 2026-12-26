@@ -325,7 +325,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
     }
     void place_constants() {
         auto wanted = [](const Inst* c) {
-            return c->op == Op::Const || c->op == Op::FConst || c->op == Op::GlobalAddr || c->op == Op::StrAddr;
+            return c->op == Op::Const || c->op == Op::FConst || (c->op == Op::GlobalAddr && !c->func_addr) || c->op == Op::StrAddr;
         };
         if (f_.blocks.size() < 2) return;
         uses_.build(f_);
@@ -419,7 +419,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
         eliminate_dead_code(f_);
         f_.cross_valid = false;
     }
-    bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].tls; }
+    bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && !g->func_addr && g->imm >= 0 && mod_.globals[g->imm].tls; }
     static bool cond_reader(const Inst* u, const Inst* i) {
         return u->op == Op::CondBr || (u->op == Op::Select && u->ops[0] == i && u->ops[1] != i && u->ops[2] != i);
     }
