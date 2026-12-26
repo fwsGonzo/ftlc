@@ -3774,6 +3774,10 @@ int compile_main(Options& opt) {
             auto one = [&] {
                 Vec<Unit> units;
                 units.push_back(unit_from_source(opt, in));
+                if (std::getenv("FTLC_UNCHECKED_OBJECTS") && !opt.syntax_only) {
+                    write_whole(out, Ftl::Backend::object_file(serialize_unit(units[0])));
+                    return 0;
+                }
                 opt.input = in;
                 if (sources.size() > 1) catch_crashes({in});
                 return compile(opt, &units, out.c_str());
