@@ -1,13 +1,15 @@
-// Shared by the two games after including their Game declaration.
+// Shared by the two games after including their FrameState declaration.
 // The compiler writes only to the inactive bank. Publish between frames.
 #pragma once
 #include <pthread.h>
 #include <stdatomic.h>
-typedef void (*Frame)(Game *);
+typedef void (*Frame)(FrameState *);
 static const char *state, *source_name;
 static char *pending;
 static int slot;
 static Frame ready;
+static Layout next_layout;
+static int (*install)(Frame, const Layout *);
 static atomic_bool done;
 
 static void *compile_frame(void *unused) {
@@ -15,11 +17,11 @@ static void *compile_frame(void *unused) {
     char *src;
     size_t len;
     FILE *out = open_memstream(&src, &len);
-    fprintf(out, "%s\nvoid ftl_cell(Game *);\n", state);
+    fprintf(out, "%s\nvoid ftl_cell(FrameState *);\n", state);
     for (int i=0;i<count;++i) fprintf(out, "%s\n", symbols[i].decl);
     fprintf(out, "#line 1 \"%s\"\n%s\n", source_name, pending);
     fclose(out);
-    ready = compile_cell(src, slot);
+    ready = compile_record(src, slot, &next_layout);
     free(src);
     atomic_store(&done, 1);
     return NULL;
@@ -35,6 +37,7 @@ static int load_first(const char *name, char *initial) {
     pending = last = initial;
     if (!last) { perror(name); return 0; }
     compile_frame(NULL);
+    if (ready && install && !install(ready,&next_layout)) return 0;
     run = ready;
     version = 1;
     return run != NULL;
@@ -44,6 +47,7 @@ static int publish(void) {
     if (!busy || !atomic_load(&done)) return 0;
     pthread_join(task,NULL);
     busy = 0;
+    if (ready && install && !install(ready,&next_layout)) ready = NULL;
     rejected = !ready;
     if (ready) { run = ready; active = slot; ++version; }
     return 1;

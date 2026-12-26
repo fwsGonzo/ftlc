@@ -1,4 +1,4 @@
-// Only the host ABI is fixed. game.c and the three combat modules are live.
+// Live numeric state. New fields start at zero unless set in defaults().
 typedef struct {
     double x, y, vx, vy, age, life;
     int kind, id;
@@ -9,3 +9,5 @@ typedef struct {
     int frame, manual, boost, shields, wave, score, kills, mode, serial, cursor;
     Shot shots[640];
 } Game;
+#define CAPACITY (sizeof(((Game*)0)->shots)/sizeof(Shot))
+static void defaults(Game *g) { (void)g; }

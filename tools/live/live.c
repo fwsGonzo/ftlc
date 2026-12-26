@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 
@@ -153,7 +154,23 @@ static int relocate(uint32_t *code, size_t *size, const char *line) {
     return 1;
 }
 
+static int metadata(Layout *layout, const char *r) {
+    if (!strncmp(r,"layout ",7))
+        return sscanf(r+7,"%u %u",&layout->size,&layout->align)==2 &&
+               layout->size && layout->size<=16*1024*1024 && layout->align<=_Alignof(max_align_t);
+    if (layout->n==sizeof layout->fields/sizeof layout->fields[0]) return 0;
+    LiveField *f=&layout->fields[layout->n++];
+    if (sscanf(r,"field %95s %u %u %u %u %u",f->name,&f->kind,&f->offset,&f->size,&f->lanes,&f->stride)!=6)
+        return 0;
+    return f->lanes && f->size && (size_t)f->offset+(size_t)(f->lanes-1)*f->stride+f->size<=layout->size;
+}
+
 void *compile_cell(const char *source, int slot) {
+    return compile_record(source,slot,NULL);
+}
+
+void *compile_record(const char *source, int slot, Layout *layout) {
+    if (layout) memset(layout,0,sizeof *layout);
     FILE *f = fopen(input, "w");
     if (!f) return NULL;
     int failed = fputs(source, f) < 0;
@@ -182,8 +199,12 @@ void *compile_cell(const char *source, int slot) {
         n = fread(code, 1, sizeof code, f);
         ok = n && n % 4 == 0 && feof(f);
         fclose(f);
-        for (char *r = strtok(records, "\n"); ok && r; r = strtok(NULL, "\n"))
-            ok = relocate(code, &n, r);
+        for (char *r = strtok(records, "\n"); ok && r; r = strtok(NULL, "\n")) {
+            if (layout && (!strncmp(r,"layout ",7) || !strncmp(r,"field ",6))) {
+                ok = metadata(layout,r);
+                if (!ok) fprintf(stderr,"Unsupported live layout: %s\n",r);
+            } else ok = relocate(code,&n,r);
+        }
     }
     free(records);
     if (!ok || !n) return NULL;

@@ -2834,6 +2834,43 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
                    args[0].c_str() + link_want_flag.size(), std::strerror(errno));
 }
 
+// A C worker may request the exact layout of a persistent record by defining
+// void __ftl_live_layout(State *). Flatten a single array dimension into lanes.
+static void live_fields(const Ftl::Type* t, String prefix, u32 base, u32 lanes, u32 stride) {
+    using namespace Ftl;
+    if (t->kind == TypeKind::Array) {
+        if (stride || t->count <= 0 || t->count > 1000000) fatal("unsupported live array '{}'", prefix);
+        return live_fields(t->base, prefix, base, u32(t->count), t->base->size);
+    }
+    if (t->kind == TypeKind::Struct) {
+        if (!t->sd || t->sd->is_union || !t->size) fatal("unsupported live record '{}'", prefix);
+        for (const Field& f : t->sd->fields) {
+            if (!f.name || f.bit_width || f.is_volatile) fatal("unsupported live field in '{}'", prefix);
+            String name = prefix.empty() ? String() : prefix + ".";
+            name += interner().name(f.name);
+            if (name.size() >= 96) fatal("live field path too long: '{}'", name);
+            live_fields(f.ty, name, base + f.offset, lanes, stride);
+        }
+        return;
+    }
+    if (t->kind < TypeKind::Bool || t->kind > TypeKind::Double || t->is_enum || t->atomic || t->bitw)
+        fatal("expected a numeric live field at '{}'", prefix);
+    std::printf("field %s %u %u %u %u %u\n", prefix.c_str(), unsigned(t->kind), base, t->size, lanes, stride);
+}
+
+static void live_layout(const Ftl::Program& prog) {
+    using namespace Ftl;
+    for (const Func* f : prog.funcs) {
+        if (f->runtime || !f->body || interner().name(f->name) != "__ftl_live_layout") continue;
+        const auto& args = f->ty->params;
+        if (args.size() != 1 || args[0]->kind != TypeKind::Ptr || args[0]->base->kind != TypeKind::Struct)
+            fatal("expected __ftl_live_layout to take one record pointer");
+        const Type* record = args[0]->base;
+        std::printf("layout %u %u\n", record->size, record->align);
+        live_fields(record, {}, 0, 1, 0);
+    }
+}
+
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
     using namespace Ftl;
@@ -3164,6 +3201,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Plugin::whole_program = !object;
     parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
     Program prog = parse(lx, user_start, cxx);
+    if (c_cell) live_layout(prog);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
     Vec<Token>().swap(lx.tokens);

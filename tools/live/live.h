@@ -24,3 +24,14 @@ Symbol *bind_symbol(const char *name, void *target, const char *decl);
 void start_live(void);
 void *compile_cell(const char *source, int slot);
 char *read_file(const char *path);
+
+// One entry per named numeric leaf, also describing strided arrays of records.
+typedef struct {
+    char name[96];
+    unsigned kind, offset, size, lanes, stride;
+} LiveField;
+typedef struct {
+    unsigned size, align, n;
+    LiveField fields[256];
+} Layout;
+void *compile_record(const char *source, int slot, Layout *layout);

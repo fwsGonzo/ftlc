@@ -1,5 +1,4 @@
-#include "art.h"
-static Font title,body;
+static Color rgb(unsigned v) { return unpack(v|0xff000000); }
 static int editing, replace;
 static char draft[sizeof expression];
 static double applied;
@@ -37,28 +36,10 @@ static void text(Font font,const char *str,int x,int y,int size,float spacing,Co
     DrawTextEx(font,str,pt(x,y),size,spacing,c);
 }
 
-static void overlay(Game *g,int pick,int paused) {
+static void overlay(FrameState *g,int pick,int paused) {
     Color milk=rgb(0xfff1dd),soft=rgb(0xbdb7d9),mint=rgb(0x6dffdd),gold=rgb(0xffbd67);
     Color tone[]={WHITE,rgb(0x56eaff),rgb(0xdfa5ff),mint};
     const char *modes[]={"","PULSE","VORTEX","MIRROR"};
-    DrawRectangleGradientV(0,0,1200,138,rgb(0x09091b),Fade(rgb(0x0a0a20),0));
-    for (int i=0;i<3;i++) {
-        int x=26+i*10;
-        tri(x,46,x+8,17,x+10,46,gold);
-    }
-    text(title,"SUNFALL",67,14,34,1,milk);
-    text(body,TextFormat("HULL    %02d",g->shields),29,61,16,1,soft);
-    for (int i=0;i<6;i++) DrawRectangle(133+i*17,66,13,7,i<g->shields?mint:rgb(0x433456));
-    text(body,TextFormat("SERAPH    /    %02d",g->wave),509,15,19,2,milk);
-    DrawRectangle(385,45,430,8,rgb(0x422744));
-    DrawRectangle(385,45,(int)(430*g->hp/g->maxhp),8,rgb(0xff714f));
-    for (int i=1;i<20;i++) DrawRectangle(385+i*430/20,45,2,8,rgb(0x3d1833));
-    text(body,"SCORE",941,27,16,2,soft);
-    text(title,TextFormat("%07d",g->score),1024,16,30,1,milk);
-    text(body,g->manual?"PILOT  /  MANUAL":"AUTO  /  MOVE TO PLAY",955,62,15,1,mint);
-    for (int i=0;i<30;i++) DrawRectangle(28+i*6,664,4,5,i<30*(1-g->cooldown/1.3)?mint:rgb(0x50416e));
-    text(body,"SHIFT    DASH",28,635,16,1,milk);
-    text(body,"MOVE   WASD     /     PAUSE   SPACE     /     RESET   R",718,650,16,1,soft);
     if (editing) {
         DrawRectangle(22,110,406,141,Fade(rgb(0x09091b),0.95));
         DrawRectangle(22,110,4,141,rejected?rgb(0xff6346):mint);
@@ -82,17 +63,17 @@ static void overlay(Game *g,int pick,int paused) {
     DrawRectangle(504,718,1,42,rgb(0x3c3550));
     text(body,rejected?"EDIT ERROR   /   LAST GOOD CODE":TextFormat("LIVE C    /    %s",files[pick]),
          529,719,17,1,rejected?rgb(0xff7670):milk);
-    text(body,TextFormat("%03d HOSTILE     /     %02d KILLS",active_shots(g,1),g->kills),
+    text(body,TextFormat("%03d HOSTILE     /     %02d KILLS",g->hostile,g->kills),
          529,746,14,1,soft);
     text(body,"TAB    EDIT C",842,728,18,1,mint);
-    disk(1010,739,5,rejected?rgb(0xff7670):gold);
+    DrawCircle(1010,739,5,rejected?rgb(0xff7670):gold);
     text(body,busy?"BUILDING":TextFormat("FTLC   /   v%02d",version),1029,727,19,1,gold);
     if (paused || g->shields<=0 || g->defeat>0) {
         const char *msg=paused?"PAUSED":!g->shields?"HULL LOST":"SERAPH DOWN";
         int width=MeasureTextEx(title,msg,46,2).x;
         DrawRectangle(0,325,1200,100,Fade(rgb(0x0b0a21),.8f));
         text(title,msg,600-width/2,335,46,2,milk);
-        const char *subtitle=paused?"SPACE TO RESUME":!g->shields?"R TO TRY AGAIN":TextFormat("BONUS  + %d",1000*g->wave);
+        const char *subtitle=paused?"SPACE TO RESUME":!g->shields?"R TO TRY AGAIN":TextFormat("BONUS  + %d",1000*g->kills);
         text(body,subtitle,600-MeasureTextEx(body,subtitle,16,1).x/2,395,16,1,gold);
     }
 }
@@ -111,7 +92,6 @@ static void play(void) {
     title=load_font("/System/Library/Fonts/Supplemental/Arial Black.ttf");
     body=load_font("/System/Library/Fonts/Supplemental/Arial Bold.ttf");
     SetTargetFPS(60);
-    Game g={0};
     int pick=1,paused=0;
     double poll=0;
     while (!WindowShouldClose()) {
@@ -119,7 +99,7 @@ static void play(void) {
             applied=GetTime();
             redirected=0;
             printf("pid=%d v=%d %s frame=%d score=%d state=%p\n",getpid(),version,
-                   rejected?"rejected":"loaded",g.frame,g.score,(void*)&g);
+                   rejected?"rejected":"loaded",io.frame,io.score,io.data);
             fflush(stdout);
         }
         controls(&pick,&paused);
@@ -127,26 +107,22 @@ static void play(void) {
             poll=GetTime()+0.04;
             observe(snapshot(pick));
         }
-        if (!editing && IsKeyPressed(KEY_R)) {g=(Game){0};paused=0;}
-        g.dx=(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT))-(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT));
-        g.dy=(IsKeyDown(KEY_S)||IsKeyDown(KEY_DOWN))-(IsKeyDown(KEY_W)||IsKeyDown(KEY_UP));
-        g.boost=IsKeyPressed(KEY_LEFT_SHIFT)||IsKeyPressed(KEY_RIGHT_SHIFT);
-        if (editing) g.dx=g.dy=g.boost=0;
-        if (g.dx||g.dy||g.boost) g.manual=1;
-        g.dt=fmin(GetFrameTime(),0.033);
-        if (!paused || !g.frame) {
-            int mode=g.mode;
-            run(&g);
-            if (mode!=3 && g.mode==3) redirected=active_shots(&g,4);
-            g.frame++;
+        if (!editing && IsKeyPressed(KEY_R)) {memset(io.data,0,layout.size); io.manual=io.frame=0; invoke(INITIALIZE);paused=0;}
+        io.dx=(IsKeyDown(KEY_D)||IsKeyDown(KEY_RIGHT))-(IsKeyDown(KEY_A)||IsKeyDown(KEY_LEFT));
+        io.dy=(IsKeyDown(KEY_S)||IsKeyDown(KEY_DOWN))-(IsKeyDown(KEY_W)||IsKeyDown(KEY_UP));
+        io.boost=IsKeyPressed(KEY_LEFT_SHIFT)||IsKeyPressed(KEY_RIGHT_SHIFT);
+        if (editing) io.dx=io.dy=io.boost=0;
+        if (io.dx||io.dy||io.boost) io.manual=1;
+        io.dt=fmin(GetFrameTime(),0.033);
+        if (!paused || !io.frame) {
+            int mode=io.mode;
+            invoke(STEP);
+            if (mode!=3 && io.mode==3) redirected=io.returned;
         }
         BeginDrawing();
         ClearBackground(BLACK);
-        sky(g.time,(g.x-600)*0.04);
-        boss(&g);
-        weapons(&g);
-        if (g.shields>0) ship(&g);
-        overlay(&g,pick,paused);
+        invoke(DRAW);
+        overlay(&io,pick,paused);
         EndDrawing();
     }
     UnloadFont(title);

@@ -5,3 +5,4 @@ typedef struct {
     int frame, click, reset, pause, paused, lives, score, level, broken, combo;
     int gone[50];
 } Game;
+typedef Game FrameState;

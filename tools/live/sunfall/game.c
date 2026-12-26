@@ -10,7 +10,7 @@
 
 static void spawn(Game *g, int kind, double x, double y, double vx, double vy, double life) {
     Shot *s = &g->shots[g->cursor];
-    g->cursor = (g->cursor+1)%640;
+    g->cursor = (g->cursor+1)%CAPACITY;
     s->x=x; s->y=y; s->vx=vx; s->vy=vy; s->life=life; s->age=0;
     s->kind=kind; s->id=++g->serial;
 }
@@ -32,7 +32,7 @@ static void damage(Game *g, double n) {
         g->defeat=1.7;
         g->kills++;
         g->score+=1000*g->wave;
-        for (int i=0;i<640;i++) if (g->shots[i].kind==RED) g->shots[i].life=0;
+        for (int i=0;i<CAPACITY;i++) if (g->shots[i].kind==RED) g->shots[i].life=0;
         burst(g,g->bx,g->by,144);
     }
 }
@@ -73,7 +73,7 @@ static void pilot(Game *g) {
 static void combat(Game *g);
 static void steer(Game *g, Shot *s);
 
-void ftl_cell(Game *g) {
+static void update(Game *g) {
     if (!g->frame) {
         g->x=600; g->y=596; g->shields=HULL;
         next_wave(g);
@@ -93,7 +93,7 @@ void ftl_cell(Game *g) {
         g->attack-=dt*(1+0.05*g->wave);
         combat(g);
     }
-    for (int i=0;i<640;i++) {
+    for (int i=0;i<CAPACITY;i++) {
         Shot *s=&g->shots[i];
         if (s->life<=0) continue;
         double rate=s->kind==RED ? flow(g,s) : 1;
