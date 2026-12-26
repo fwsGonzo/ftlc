@@ -379,6 +379,7 @@ struct NsInfo {
     Vec<usize> using_pos{};
     SrcLoc loc{};
     usize using_std_pos = 0;
+    usize declared_at = 0;
 };
 
 struct DeclSpec {
