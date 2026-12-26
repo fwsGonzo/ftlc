@@ -321,6 +321,8 @@ struct HeaderInt {
 };
 const HeaderInt* find_header_int(StringView name);
 bool builtin_header(StringView name, bool cxx, bool angled = false);
+bool header_gates_macros(StringView name);
+inline bool header_macros_per_unit = false;
 bool gnu_type_trait_name(StringView name);
 int tgmath_generic(StringView name);
 u32 first_non_keyword_sym();

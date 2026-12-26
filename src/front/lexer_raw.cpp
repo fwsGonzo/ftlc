@@ -1139,6 +1139,13 @@ struct RawLexer {
         if (!lex_options.files) return false;
         u32 line = t.line + (chunk ? chunk->line0 : 0);
         i32 f = lex_options.files->target(line);
+        if (f == ProgramFiles::Builtin && !lex_options.files->units.empty()) {
+            const char* s = p;
+            while (s < end && (*s == ' ' || *s == '\t')) ++s;
+            const char* e = ++s;
+            while (e < end && *e != '>' && *e != '"' && *e != '\n') ++e;
+            if (StringView name(s, usize(e - s)); header_gates_macros(name)) include_tokens(t, f, 0, name);
+        }
         if (f == ProgramFiles::Builtin || (f == ProgramFiles::Unseen && line < lex_options.files->first_line[0]))
             return false;
         while (p < end && (*p == ' ' || *p == '\t')) ++p;
@@ -1155,7 +1162,7 @@ struct RawLexer {
         toks.push_back(t);
         t.kind = Tok::EmbedLit, t.line_start = false, t.col += 1, t.ival = f, t.suffix = flags;
         toks.push_back(t);
-        if (f != ProgramFiles::Unseen) return;
+        if (f != ProgramFiles::Unseen && f != ProgramFiles::Builtin) return;
         t.kind = Tok::StrLit, t.suffix = 0, t.str = u32(out.strings.size());
         out.strings.push_back('\x01' + String(name));
         toks.push_back(t);
@@ -1167,7 +1174,10 @@ struct RawLexer {
         const char* s = p + 1;
         const char* e = s;
         while (e < end && *e != close && *e != '\n') ++e;
-        if (builtin_header(StringView(s, usize(e - s)), lex_options.cxx, close == '>')) return false;
+        if (StringView name(s, usize(e - s)); builtin_header(name, lex_options.cxx, close == '>')) {
+            if (header_macros_per_unit && header_gates_macros(name)) include_tokens(t, ProgramFiles::Builtin, 0, name);
+            return false;
+        }
         p = e;
         drop_line();
         include_tokens(t, ProgramFiles::Unseen, 0, StringView(s, usize(e - s)));

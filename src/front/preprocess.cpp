@@ -958,6 +958,17 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
         intm("optional_argument", 2);
     }
 }
+}
+bool header_gates_macros(StringView name) {
+    static const StringSet headers = [] {
+        StringSet s;
+        header_gated_macros([&](const char* h) { return s.insert(h), false; }, [](const char*) {}, [](StringView) {},
+                            [](const char*, i64) {});
+        return s;
+    }();
+    return headers.contains(String(name));
+}
+namespace {
 bool pp_header_gated_name(StringView n) {
     static const StringSet names = [] {
         StringSet s;
@@ -1644,8 +1655,36 @@ struct Preprocessor {
                     "atomic_int_fast64_t _Atomic long\natomic_uint_fast64_t _Atomic unsigned long\n"
                     "atomic_uint_fast32_t _Atomic unsigned long\n");
         }
+        header_macros_per_unit = lex_options.files && !lex_options.files->units.empty();
+        if (header_macros_per_unit) return;
         header_gated_macros(included, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
                             [&](const char* n, i64 v) { int_macro(n, v); });
+    }
+    void define_header_macros(StringView header) {
+        Vec<u32> syms;
+        auto names = [&](StringView t, StringView stop) {
+            for (usize at = 0; at < t.size();) {
+                usize e = min(t.find('\n', at), t.size());
+                StringView ln = t.substr(at, e - at);
+                syms.push_back(interner().intern(ln.substr(0, min(ln.find_first_of(stop), ln.size()))));
+                at = e + 1;
+            }
+        };
+        auto same = [&](const char* h) { return header == h; };
+        header_gated_macros(same, [&](const char* t) { names(t, " "); }, [&](StringView t) { names(t, "("); },
+                            [&](const char* m, i64) { syms.push_back(interner().intern(m)); });
+        if (syms.empty()) return;
+        for (u32 s : syms) {
+            if (share) note_define(s);
+            unit_change(s);
+        }
+        header_gated_macros(same, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
+                            [&](const char* n, i64 v) { int_macro(n, v); });
+        for (u32 s : syms) {
+            if (share) macros[s].serial = ++macro_serial;
+            note_macro(s);
+            log_change(s);
+        }
     }
 
     bool at_line_end() const { return in[i].kind == Tok::Eof || in[i].line_start; }
@@ -3857,12 +3896,18 @@ struct Preprocessor {
             skip_line();
             return include_named(loc, name, angle, next);
         }
+        if (f == ProgramFiles::Builtin) {
+            String name = lx.strings[in[i++].str].substr(1);
+            skip_line();
+            return define_header_macros(name);
+        }
         skip_line();
         include_file(loc, f);
     }
     void include_named(SrcLoc loc, const String& name, bool angle, bool next) {
         i32 f = program_files->late(program_files->resolver, cur_file, name, angle, next);
         if (f != ProgramFiles::Builtin) return include_file(loc, f);
+        if (!program_files->units.empty()) define_header_macros(name);
         Vec<Token>& v = late_builtin.emplace_back();
         ProgramFiles* was = exchange(lex_options.files, nullptr);
         String text = "#include <" + name + ">\n";
