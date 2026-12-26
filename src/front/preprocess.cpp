@@ -1606,6 +1606,15 @@ struct Preprocessor {
         return x87_long_double ? 1 : 2;
     }
     void predefine_flags() {
+        // Apply command-line feature switches to fresh and prebuilt macro tables alike.
+        if (lex_options.cxx && !lex_options.exceptions) {
+            macros.erase(interner().intern("__EXCEPTIONS"));
+            macros.erase(interner().intern("__cpp_exceptions"));
+        }
+        if (lex_options.cxx && !lex_options.rtti) {
+            macros.erase(interner().intern("__GXX_RTTI"));
+            macros.erase(interner().intern("__cpp_rtti"));
+        }
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));
@@ -2133,6 +2142,8 @@ struct Preprocessor {
                 "cxx_variable_templates", "cxx_variadic_templates", "cxx_aggregate_nsdmi"};
             static const char* const c_features[] = {"c_alignas", "c_alignof", "c_atomic", "c_generic_selections",
                 "c_static_assert", "c_thread_local"};
+            if ((arg == "cxx_exceptions" && !lex_options.exceptions) || (arg == "cxx_rtti" && !lex_options.rtti))
+                return false;
             r = lex_options.cxx ? std::ranges::contains(cxx_features, StringView(arg))
                                 : std::ranges::contains(c_features, StringView(arg));
         } else if (q == "__has_attribute") {
