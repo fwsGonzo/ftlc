@@ -4246,6 +4246,10 @@ Expr* Parser::primary_full() {
     const Token& id = peek();
     if (qualified && id.kind != Tok::Ident)
         fatal(id.loc(), "expected a name after '::' but found '{}'", token_name(id.kind));
+    // A namespace re-export can appear again after template instantiation has renamed the token.
+    if (cxx() && qns >= 0 && (id.sym == S_bind || interner().name(id.sym) == "__ftl_std_bind")
+        && ns_used_lib_at_.contains(u64(qns) << 32 | S_bind))
+        qns = qual_std;
     if (cxx() && is_ident(S_bind) && (qns == qual_std || !qualified))
         std_bind_rename(qns), memo_at = SIZE_MAX;
     StringView name = interner().name(id.sym);
