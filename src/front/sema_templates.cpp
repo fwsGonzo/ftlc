@@ -7222,6 +7222,23 @@ void Parser::add_concept(u32 sym, ConceptDef* cd) {
     it->second = cd;
 }
 
+bool Parser::concept_hides_outer(u32 sym) const {
+    if (!is_concept_sym(sym)) return false;
+    auto it = concept_defs_.find(sym);
+    if (it == concept_defs_.end()) return false;
+    int rank = INT32_MAX;
+    for (const ConceptDef* c = it->second; c; c = c->other)
+        if (int r = ns_rank(c->ns); r >= 0 && r < rank) rank = r;
+    if (rank == INT32_MAX) return false;
+    if (const Entry* e = lookup(sym); e && e->depth > 0) return false;
+    u32 a = cur_ns_;
+    for (int r = 0; r <= rank; ++r, a = nss_[a].parent) {
+        if (lookup_in(a, sym)) return false;
+        if (!a) break;
+    }
+    return true;
+}
+
 ConceptDef* Parser::concept_named(u32 sym, usize k) const {
     auto it = concept_defs_.find(sym);
     if (it == concept_defs_.end()) return nullptr;
@@ -7341,7 +7358,8 @@ bool Parser::concept_id_at(usize k) {
         if (const Entry* e = lookup(peek(k).sym);
             e
             && ((e->kind == EntryKind::Var && e->depth > 0)
-                || (!e->rt && e->kind != EntryKind::Type && e->kind != EntryKind::Namespace))) {
+                || (!e->rt && e->kind != EntryKind::Type && e->kind != EntryKind::Namespace))
+            && !concept_hides_outer(peek(k).sym)) {
             return in_runtime();
         }
     }

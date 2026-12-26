@@ -1770,6 +1770,7 @@ class Parser {
     UnorderedMap<String, u8> concept_cache_;
     void add_concept(u32 sym, ConceptDef* cd);
     ConceptDef* concept_named(u32 sym, usize k) const;
+    bool concept_hides_outer(u32 sym) const;
     bool eval_concept(ConceptDef* cd, Vec<TArg> args);
     bool concept_id_at(usize k);
     bool type_constraint(TArg first);

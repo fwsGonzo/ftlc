@@ -236,6 +236,7 @@ bool Parser::is_type_start(usize k) const {
                 if (!d || !d->sd->nested_named(peek(k + 2).sym)) return false;
             }
             if (e && !e->rt && peek(k + 1).kind == Tok::Lt && is_concept_sym(t.sym) && in_runtime()) return false;
+            if (e && !e->rt && is_concept_sym(t.sym) && concept_hides_outer(t.sym)) return false;
             if (e) return names_type(e);
             if (!spec_name(t.sym)) return false;
             switch (t.sym) {
