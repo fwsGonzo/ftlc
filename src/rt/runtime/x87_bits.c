@@ -189,7 +189,7 @@ struct __ftl_ld __ftl_x87_exp2l(struct __ftl_ld a) {
   struct __ftl_ld r;
   if ((a.se & 0x7fff) == 0x7fff) return (a.se & 0xffff) == 0xffff && !(a.m << 1) ? __ftl_ld_bits(0, 0) : __ftl_ld_add(a, a);
   __FTL_X87(17, &a, 0, &r);
-  if (!(r.se & 0x7fff) && r.m) feraiseexcept(__FTL_FE_INEXACT | 0x10);
+  if (!(r.se & 0x7fff) && r.m) feraiseexcept(__FTL_FE_INEXACT | __FTL_FE_UNDERFLOW);
   return r;
 }
 static int __ftl_ld_intkind(struct __ftl_ld y) {
@@ -454,7 +454,7 @@ struct __ftl_ld __ftl_x87_fmal(struct __ftl_ld x, struct __ftl_ld y, struct __ft
     else if (!be && m >> 63) be = 1;
   }
   if (be >= 0x7fff) return __ftl_x87_oflow(sign);
-  if (inexact) feraiseexcept(be ? __FTL_FE_INEXACT : __FTL_FE_INEXACT | 0x10);
+  if (inexact) feraiseexcept(be ? __FTL_FE_INEXACT : __FTL_FE_INEXACT | __FTL_FE_UNDERFLOW);
   return __ftl_ld_bits(m, sign | (unsigned long)be);
 }
 struct __ftl_ld __ftl_x87_cbrtl(struct __ftl_ld a) {
@@ -479,7 +479,7 @@ static int __ftl_x87_ilogb(struct __ftl_ld a) {
 int __ftl_x87_ilogbl(struct __ftl_ld a) {
   int ex = (int)(a.se & 0x7fff);
   if (ex == 0x7fff || !a.m) {
-    feraiseexcept(1);
+    feraiseexcept(__FTL_FE_INVALID);
     return ex == 0x7fff && !(a.m << 1) ? 2147483647 : -2147483647 - 1;
   }
   return __ftl_x87_ilogb(a);
@@ -646,7 +646,7 @@ struct __ftl_ld __ftl_x87_exp10l(struct __ftl_ld x) {
     e = __ftl_ld_sub(e, __ftl_ld_mul(__ftl_ldc(k), ln2lo));
   }
   struct __ftl_ld r = __ftl_x87_ldexpl(__ftl_ld_mul(__ftl_x87_expl(t), __ftl_ld_add(__ftl_ldc(1), e)), k);
-  if (k < 0 && !(r.se & 0x7fff)) feraiseexcept(__FTL_FE_INEXACT | 0x10);
+  if (k < 0 && !(r.se & 0x7fff)) feraiseexcept(__FTL_FE_INEXACT | __FTL_FE_UNDERFLOW);
   return r;
 }
 struct __ftl_ld __ftl_x87_asinhl(struct __ftl_ld x) {
@@ -787,7 +787,7 @@ struct __ftl_ld __ftl_x87_erfl(struct __ftl_ld x) {
     struct __ftl_ld r = __ftl_ld_add(p, tail);
     if (!scaled) return r;
     r = __ftl_ld_mul(r, __ftl_ld_bits(1UL << 63, 16383 - 192));
-    if (!(r.se & 0x7fff)) feraiseexcept(__FTL_FE_INEXACT | 0x10);
+    if (!(r.se & 0x7fff)) feraiseexcept(__FTL_FE_INEXACT | __FTL_FE_UNDERFLOW);
     return r;
   }
   if (e == 0x7fff && x.m << 1) return __ftl_ld_add(x, x);
@@ -1239,7 +1239,9 @@ static int __ftl_atomic_locks[64 * 16];
 void __ftl_atomic_lock(const volatile void* p) { __ftl_spin_lock(&__ftl_atomic_locks[((unsigned long)p >> 4 & 63) * 16]); }
 void __ftl_atomic_unlock(const volatile void* p) { __ftl_spin_unlock(&__ftl_atomic_locks[((unsigned long)p >> 4 & 63) * 16]); }
 _Bool __ftl_atomic_cas16(void* p, void* e, const void* d) {
+#if !defined(__riscv)
   if (!((unsigned long)p & 15)) return __builtin_ftl_asm(26, 0, p, e, d);
+#endif
   __ftl_atomic_lock(p);
   _Bool ok = __builtin_memcmp(p, e, 16) == 0;
   if (ok) __builtin_memcpy(p, d, 16);

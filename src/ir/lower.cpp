@@ -868,7 +868,7 @@ class Lowerer {
         return (t->atomic || t->vol || vol) && (t->is_integer() || t->is_ptr() || t->is_float()) && t->size <= 8;
     }
     static u32 access_width(const Type* t) {
-        return u32(t->size) | (arch_info.arch == Arch::A64 && !t->atomic ? asm_plain_access : 0);
+        return u32(t->size) | (target_weakly_ordered && !t->atomic ? asm_plain_access : 0);
     }
     static bool atomic_word_struct(const Type* t) {
         return t->atomic && t->is_struct() && t->size <= 8 && std::has_single_bit(t->size);

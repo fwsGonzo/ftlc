@@ -1167,6 +1167,8 @@ int kill(int pid, int sig) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR
 int killpg(int pgrp, int sig) { return pgrp < 0 ? (errno = 22, -1) : kill(-pgrp, sig); }
 #if defined(__aarch64__)
 #define __FTL_SIGJMP_SAVE 22
+#elif defined(__riscv)
+#define __FTL_SIGJMP_SAVE 26
 #else
 #define __FTL_SIGJMP_SAVE 8
 #endif

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "arch/riscv64/rv_asm.h"
 #include "arch/x64/att_asm.h"
 #include "front/hooks.h"
 #include "front/conversion_sequence.h"
@@ -3177,6 +3178,10 @@ class Parser {
     Stmt* asm_impossible_stmt(SrcLoc loc);
     Stmt* not_constant(Stmt* s, SrcLoc loc);
     void asm_directives(String& text, SrcLoc loc);
+    Stmt* asm_blob_riscv(
+        const String& tmpl, Vec<AsmOperand>& outs, Vec<AsmOperand>& ins, const Vec<String>& clobbers,
+        const Vec<u32>& labels, SrcLoc loc
+    );
     Stmt* asm_blob(
         const String& tmpl, Vec<AsmOperand>& outs, Vec<AsmOperand>& ins, const Vec<String>& clobbers,
         const Vec<u32>& labels, SrcLoc loc

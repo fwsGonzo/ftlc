@@ -12,6 +12,9 @@
 #include "front/libimage.cpp"
 #include "front/types.cpp"
 #include "arch/x64/att_asm.cpp"
+#if defined(FTL_ARCH_RISCV64)
+#include "arch/riscv64/rv_asm.cpp"
+#endif
 #include "plugin/derive.cpp"
 #include "front/parser_state.cpp"
 #include "front/sema_exprs.cpp"
@@ -22,6 +25,9 @@
 #include "front/parser.cpp"
 #include "front/parse_decls.cpp"
 #include "front/parse_stmts.cpp"
+#if defined(FTL_ARCH_RISCV64)
+#include "front/asm_riscv64.cpp"
+#endif
 #include "front/sema_overload.cpp"
 #include "front/sema_classes.cpp"
 #include "front/sema_deduce.cpp"
@@ -98,13 +104,15 @@
 #if !defined(FTL_ARCH_X64) || defined(FTL_CHECKED)
 #include "ir/target_ops.cpp"
 #endif
-#if defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64)
+#if defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64) || defined(FTL_ARCH_RISCV64)
 #include "backend/regalloc.cpp"
 #endif
 #if defined(FTL_ARCH_X64)
 #include "arch/x64/codegen.cpp"
 #elif defined(FTL_ARCH_A64)
 #include "arch/a64/codegen.cpp"
+#elif defined(FTL_ARCH_RISCV64)
+#include "arch/riscv64/codegen.cpp"
 #elif defined(FTL_ARCH_WASM)
 #include "arch/wasm/locals.cpp"
 #include "arch/wasm/codegen.cpp"

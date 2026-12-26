@@ -516,7 +516,7 @@ __attribute__((const)) double pow(double x, double y) {
       ix = (bx.u & 0x7fffffffffffffffull) - (52ULL << 52);
     }
   }
-#if defined(__x86_64__) || defined(__aarch64__)
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__riscv)
   return __FTL_IF_FMA(__ftl_pow_hw(y, ix, sign_bias),
                       !(__builtin_ftl_isa() & 512) && __ftl_fma_hw != 2 && (__ftl_fma_hw || __ftl_fma_check() != 2)
                           ? __ftl_pow_sw(y, ix, sign_bias)

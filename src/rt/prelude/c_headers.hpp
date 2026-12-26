@@ -26,6 +26,21 @@ struct ucontext_t {
   sigset_t uc_sigmask;
   mcontext_t uc_mcontext;
 };
+#elif defined(__riscv)
+typedef unsigned long greg_t;
+typedef greg_t gregset_t[32];
+typedef struct mcontext_t {
+  gregset_t __gregs;
+  _Alignas(16) unsigned long __fpregs[66];
+} mcontext_t;
+enum { REG_PC = 0, REG_RA = 1, REG_SP = 2, REG_TP = 4, REG_S0 = 8, REG_S1 = 9, REG_A0 = 10, REG_S2 = 18, REG_NARGS = 8 };
+struct ucontext_t {
+  unsigned long uc_flags;
+  ucontext_t* uc_link;
+  stack_t uc_stack;
+  sigset_t uc_sigmask;
+  mcontext_t uc_mcontext;
+};
 #else
 enum { REG_R8, REG_R9, REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15, REG_RDI, REG_RSI, REG_RBP, REG_RBX,
        REG_RDX, REG_RAX, REG_RCX, REG_RSP, REG_RIP, REG_EFL, REG_CSGSFS, REG_ERR, REG_TRAPNO, REG_OLDMASK, REG_CR2,

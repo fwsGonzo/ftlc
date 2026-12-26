@@ -95,6 +95,7 @@ struct CallConv {
 enum class RelocKind : u8 {
     CallRel32,  CallRel32Off,  Abs32,          Rel32,         Abs32Code,  FuncAbs32,  TableAbs32,  TpOff32,
     A64Call26,  A64MovAbs32,   A64MovTpOff32,  A64AdrPage21,  A64Lo12,
+    RvCall,     RvHi20,        RvLo12I,        RvLo12S,       RvTpHi20,   RvTpLo12I,  RvTpLo12S,
 };
 struct Reloc {
     u32 at;
@@ -120,6 +121,8 @@ struct FuncDebug {
     Vec<CfiRow> cfi;
     Vec<Pair<u8, i16>> saves;
     Vec<i32> var_off;
+    // With align set, a variable is at var_off from the CFA less frame, rounded down to align.
+    i32 frame = 0, align = 0;
 };
 constexpr i32 no_var_off = INT32_MIN;
 

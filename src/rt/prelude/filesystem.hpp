@@ -1044,8 +1044,12 @@ inline long __fs_openat(int d, const char* n) { return __builtin_syscall(257, (l
 inline long __fs_unlinkat(int d, const char* n, long fl) { return __builtin_syscall(263, (long)d, (long)n, fl); }
 inline long __fs_getdents(int d, char* b, long n) { return __builtin_syscall(217, (long)d, (long)b, n); }
 inline void __fs_close(int d) { __builtin_syscall(3, (long)d); }
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__riscv)
+#if defined(__riscv)
+inline long __fs_openat(int d, const char* n) { return __builtin_syscall(56, (long)d, (long)n, 0200000L | 0400000L | 02000000L, 0L); }
+#else
 inline long __fs_openat(int d, const char* n) { return __builtin_syscall(56, (long)d, (long)n, 040000L | 0100000L | 02000000L, 0L); }
+#endif
 inline long __fs_unlinkat(int d, const char* n, long fl) { return __builtin_syscall(35, (long)d, (long)n, fl); }
 inline long __fs_getdents(int d, char* b, long n) { return __builtin_syscall(61, (long)d, (long)b, n); }
 inline void __fs_close(int d) { __builtin_syscall(57, (long)d); }
@@ -1112,7 +1116,7 @@ inline void resize_file(const path& p, unsigned long size, error_code& ec) noexc
   long r = __FTL_NR_truncate((long)p.c_str(), (long)size, 0, 0, 0, 0);
 #elif defined(__x86_64__)
   long r = __builtin_syscall(76, (long)p.c_str(), (long)size);
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__riscv)
   long r = __builtin_syscall(45, (long)p.c_str(), (long)size);
 #elif defined(__wasi__)
   long r = __ftl_syscall(76, (long)p.c_str(), (long)size, 0, 0, 0, 0);
@@ -1131,7 +1135,7 @@ inline space_info space(const path& p, error_code& ec) noexcept {
   long r = __FTL_NR_statfs((long)p.c_str(), (long)st, 0, 0, sizeof st, 0);
 #elif defined(__x86_64__)
   long r = __builtin_syscall(137, (long)p.c_str(), (long)st);
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__riscv)
   long r = __builtin_syscall(43, (long)p.c_str(), (long)st);
 #elif defined(__wasi__)
   long r = __ftl_syscall(137, (long)p.c_str(), (long)st, 0, 0, 0, 0);

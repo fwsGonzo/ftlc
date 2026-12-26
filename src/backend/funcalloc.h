@@ -39,9 +39,9 @@ inline void place_call_hi_insts(Function& f) {
 template <class Target>
 class FuncAlloc {
     friend Target;
-    FuncAlloc(Function& f, bool opt) : f_(f), opt_(opt) {}
 
    protected:
+    FuncAlloc(Function& f, bool opt) : f_(f), opt_(opt) {}
     Target& t() { return static_cast<Target&>(*this); }
     const Target& t() const { return static_cast<const Target&>(*this); }
     bool spilled(Inst* v) const { return !t().folded(v->id) && loc_[v->id] < 0 && loc_[v->id] != no_loc; }

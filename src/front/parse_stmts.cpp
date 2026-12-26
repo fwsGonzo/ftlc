@@ -326,6 +326,16 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
                 t = x64, known = true;
                 break;
             }
+    if constexpr (arch_info.arch == Arch::Riscv64)
+        for (auto [rv, x64] : {Pair<StringView, StringView>{"ebreak", "ud2"}, {"unimp", "ud2"}, {"nop", "nop"}, {"pause", "pause"},
+                               {"fence.i", "isb"}, {"fence", "fence iorw,iorw"}, {"fence iorw,iorw", "fence iorw,iorw"},
+                               {"fence rw,rw", "mfence"}})
+            if (t == rv) {
+                t = x64, known = true;
+                break;
+            }
+    if constexpr (arch_info.arch == Arch::Riscv64)
+        if (!known || !labels.empty()) return asm_blob_riscv(tmpl, outs, ins, clobbers, labels, loc);
     if (!known) fatal(loc, "inline assembly for target {} is not supported by FTLC yet",
                       target_name());
     auto reg_of = [&](const Operand& op) -> String {
@@ -441,8 +451,10 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
     AsmOp simple = AsmOp::Barrier;
     if (!target_is_x64 && t == "ud2")
         simple = AsmOp::Trap;
-    else if (arch_info.arch == Arch::A64 && (t == "isb" || t == "nop"))
+    else if ((arch_info.arch == Arch::A64 || arch_info.arch == Arch::Riscv64) && (t == "isb" || t == "nop"))
         simple = t == "isb" ? AsmOp::Isb : AsmOp::Nop;
+    else if (arch_info.arch == Arch::Riscv64 && t == "fence iorw,iorw")
+        simple = AsmOp::FenceIo;
     else if (t == "pause" || t == "rep nop")
         simple = AsmOp::Pause;
     else if (t == "mfence" || t == "lock orl $0,(%rsp)" || t == "lock addl $0,(%rsp)" || t == "lock orq $0,(%rsp)"
@@ -926,10 +938,11 @@ void Parser::define_asm_functions() {
                             n);
                     break;
                 }
-        lx_.strings.emplace_back("\xE9\0\0\0\0", 5);
+        constexpr bool riscv = arch_info.arch == Arch::Riscv64;
+        lx_.strings.emplace_back(riscv ? "\x6F\0\0\0" : "\xE9\0\0\0\0", riscv ? 4 : 5);
         usize s = lx_.strings.size() - 1;
         prog_.asm_refs[i64(s)].push_back(
-            {asm_files_[it->second.first].host, nullptr, i64(it->second.second), 1, 'j'});
+            {asm_files_[it->second.first].host, nullptr, i64(it->second.second), riscv ? 0u : 1u, 'j'});
         f->body = asm_defined_body(f, s);
     }
 }
@@ -983,8 +996,9 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
         if (t.c_fn && (!scalar(t.fn->ty->base) || !std::ranges::all_of(t.fn->ty->params, scalar)))
             fatal(where, "assembly: a call of '{}', which takes or returns a class, a structure or a 128-bit or x87 "
                   "value (FTLC passes those its own way, not as SysV does)", name);
-        if (t.var && (kind == 't') != t.var->tls)
-            fatal_printf(where, kind == 't' ? "assembly: '%s@tpoff' of an object that is not thread-local"
+        bool tp = kind == 't' || kind == 'H' || kind == 'L' || kind == 'S';
+        if (t.var && tp != t.var->tls)
+            fatal_printf(where, tp ? "assembly: '%s@tpoff' of an object that is not thread-local"
                                       : "assembly: thread-local '%s' is addressed by its offset only ('%s@tpoff')",
                   name.c_str(), name.c_str());
     };
@@ -1057,11 +1071,14 @@ Stmt* Parser::naked_body(Func* f) {
         expect(Tok::Semi);
         text += "\n";
     }
-    if constexpr (!target_is_x64) fatal(loc, "naked functions for target {} are not supported by FTLC yet",
-                                        target_name());
-    String out;
+    constexpr bool riscv = arch_info.arch == Arch::Riscv64;
+    if constexpr (!target_has_assembler) fatal(loc, "naked functions for target {} are not supported by FTLC yet",
+                                               target_name());
+    String out, err;
     asm_directives(text, loc);
-    if (String err = assemble_att(text, out); !err.empty())
+    if constexpr (riscv) err = assemble_rv(text, out);
+    else err = assemble_att(text, out);
+    if (!err.empty())
         fatal(loc, "cannot assemble this asm in a naked function: {}", err);
     lx_.strings.push_back(std::move(out));
     return asm_defined_body(f, lx_.strings.size() - 1);
@@ -1376,7 +1393,10 @@ Var* Parser::add_local(u32 name, Type* ty, SrcLoc loc) {
             int num = 0, cls = 0;
             bool apx = r.size() >= 3 && r[0] == 'r' && (r[1] == '1' || r[1] == '2' || r[1] == '3') && r[2] >= '0'
                 && r[2] <= '9' && (r.size() == 3 || std::strchr("dwb", r[3]));
-            if (!apx && r != "ah" && r != "bh" && r != "ch" && r != "dh" && !att_register(r, num, cls))
+            bool known = apx || r == "ah" || r == "bh" || r == "ch" || r == "dh" || att_register(r, num, cls);
+            char file;
+            if constexpr (arch_info.arch == Arch::Riscv64) known = rv_register(r, num, file);
+            if (!known)
                 error(loc, "invalid register name for '{}'", interner().name(name));
         }
     if (v != self_decl_) fn_->locals.push_back(v);

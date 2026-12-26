@@ -3,7 +3,7 @@
 
 //@section-cr sys/utsname.h sys/sysinfo.h err.h error.h pwd.h grp.h glob.h ftw.h termios.h
 struct utsname { char sysname[65], nodename[65], release[65], version[65], machine[65], domainname[65]; };
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
 #define __FTL_SYS_UNAME 160
 #else
 #define __FTL_SYS_UNAME 63
@@ -20,7 +20,7 @@ struct sysinfo {
   unsigned long totalhigh, freehigh;
   unsigned int mem_unit;
 };
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
 #define __FTL_SYS_SYSINFO 179
 #else
 #define __FTL_SYS_SYSINFO 99

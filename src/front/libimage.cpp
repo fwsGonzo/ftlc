@@ -347,7 +347,7 @@ const Vec<String>& compiler_names() {
                 String inc = text.substr(b, e - b);
                 if (inc.starts_with("rt/")) continue;
                 if (inc.starts_with("ftlc_plugin")) continue;
-                if (inc == "arch/x64/att_asm.cpp" || inc == "arch/x64/isa.h") continue;
+                if (inc == "arch/x64/att_asm.cpp" || inc == "arch/riscv64/rv_asm.cpp" || inc == "arch/x64/isa.h") continue;
                 files.push_back("src/" + inc);
             }
             static constexpr StringView skip_begin = "//@names-reported", skip_end = "//@end";
