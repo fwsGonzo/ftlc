@@ -100,6 +100,11 @@ i64 Parser::func_id(Func* f, Type* sig) {
         if (auto it = c_view_first_.find(f); it != c_view_first_.end()) f = it->second;
     if (!unevaluated()) f->addr_evaluated = true;
     i64& id = func_ids_[f];
+    if (!id && !f->runtime && !f->body && !f->lazy && fn_ && fn_->declared_inline)
+        inline_addr_owner_[f] = fn_;
+    else if (id && !inline_addr_owner_.empty())
+        if (auto it = inline_addr_owner_.find(f); it != inline_addr_owner_.end() && it->second != fn_)
+            inline_addr_owner_.erase(it);
     if (!id) {
         id = first_func_id + i64(func_by_id_.size());
         func_by_id_.push_back(f);
@@ -1501,13 +1506,24 @@ Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     else r->expr = c, s->body = r;
     return s;
 }
+// An unused inline forwarder must not introduce an undefined call in a live dispatcher.
+// Recheck on each pass so materializing a caller restores the target.
+bool Parser::inactive_inline_target(Func* f) const {
+    if (f->body || f->lazy || f->link) return false;
+    auto it = inline_addr_owner_.find(f);
+    if (it == inline_addr_owner_.end()) return false;
+    Func* owner = it->second;
+    return !owner->referenced && !owner->link && owner != prog_.main && !func_ids_.contains(owner)
+        && !contains(prog_.roots, owner);
+}
+
 bool Parser::build_fp_wide() {
     if (fp_cast_fns_.empty() && fp_cast_from_.empty()) return false;
     u64 in = fp_cast_fns_.size() * 31 + fp_cast_from_.size();
     auto mix = [&](u64 v) { in = (in ^ v) * 0x100000001b3; };
     auto mix_fn = [&](Func* f) {
         mix(reinterpret_cast<uptr>(f)), mix(reinterpret_cast<uptr>(f->ty)), mix(f->ty->nx);
-        mix(u64{f->body != nullptr} << 1 | func_ids_.contains(f));
+        mix(u64{inactive_inline_target(f)} << 2 | u64{f->body != nullptr} << 1 | func_ids_.contains(f));
     };
     for (auto& [f, ts] : fp_cast_fns_) mix_fn(f), mix(ts.size());
     for (auto& [k, ts] : fp_cast_from_) {
@@ -1536,7 +1552,7 @@ bool Parser::build_fp_wide() {
     Vec<Func*> fns;
     usize shape = 0;
     auto consider = [&](Func* f, const String* taken) {
-        if (picked.contains(f) || !func_ids_.contains(f)) return;
+        if (picked.contains(f) || !func_ids_.contains(f) || inactive_inline_target(f)) return;
         if (auto at = fp_wide_reach_.find(f); at == fp_wide_reach_.end() || at->second != f->ty) {
             Type* vt = visible_func_type(f);
             if (vt->variadic || (f->cls && !f->is_static) || (f->ty->noproto && !f->body) || !fp_words(vt)) return;
@@ -1742,7 +1758,14 @@ bool Parser::build_fn_dispatchers() {
                 for (Func* f : addr_taken_[sk])
                     if (!contains(merged, f)) merged.push_back(f);
         }
-        auto& fns = !merged.empty() ? merged : open ? info.open_fns : !via_base.empty() ? with_bases : addr_taken_[sk];
+        auto& candidates = !merged.empty() ? merged : open ? info.open_fns : !via_base.empty() ? with_bases : addr_taken_[sk];
+        auto inactive = [&](Func* f) { return inactive_inline_target(f); };
+        Vec<Func*> active;
+        bool filtered = !inline_addr_owner_.empty() && any_of(candidates, inactive);
+        if (filtered)
+            for (Func* f : candidates)
+                if (!inactive(f)) active.push_back(f);
+        auto& fns = filtered ? active : candidates;
         auto this_to = [&](Expr* v, Type* cls) {
             u32 off = 0;
             if (Type* b = v->ty->base; b->is_class() && b->sd != cls->sd && is_base_of(b, cls, &off))

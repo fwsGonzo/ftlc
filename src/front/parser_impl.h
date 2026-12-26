@@ -1754,6 +1754,7 @@ class Parser {
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    bool inactive_inline_target(Func* f) const;
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -3322,6 +3323,8 @@ class Parser {
     Vec<FpCand> fp_cands_;
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
+    // A non-null owner is the only inline function that took this declaration's address.
+    UnorderedMap<Func*, Func*> inline_addr_owner_;
     Vec<Func*> func_by_id_;
     static constexpr i64 first_func_id = 16;
     Func* func_of_id(i64 id) const {
