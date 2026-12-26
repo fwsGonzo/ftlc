@@ -1524,21 +1524,24 @@ void Parser::end_translation_unit() {
                 lazy_queue_.push_back(m), unit_end_made_.insert(m);
         }
     drain_lazy();
-    for (bool more = true; more;) {
-        more = false;
-        usize queued = lazy_queue_.size();
-        for (; statics_unit_start_ < static_objs_.size(); ++statics_unit_start_)
-            if (Func* d = full_dtor(static_objs_[statics_unit_start_].obj->ty->elem())) use(d);
-        more = lazy_queue_.size() > queued;
-        for (usize k = fid_unit_start_; k < func_by_id_.size(); ++k)
-            if (Func* f = func_by_id_[k]; !f->body && !f->queued && f->lazy && !f->runtime)
-                f->queued = more = true, lazy_queue_.push_back(f);
-        if (more) drain_lazy();
-    }
+    auto finish_referenced = [&] {
+        for (bool more = true; more;) {
+            usize queued = lazy_queue_.size();
+            for (; statics_unit_start_ < static_objs_.size(); ++statics_unit_start_)
+                if (Func* d = full_dtor(static_objs_[statics_unit_start_].obj->ty->elem())) use(d);
+            more = lazy_queue_.size() > queued;
+            for (usize k = fid_unit_start_; k < func_by_id_.size(); ++k)
+                if (Func* f = func_by_id_[k]; !f->body && !f->queued && f->lazy && !f->runtime)
+                    f->queued = more = true, lazy_queue_.push_back(f);
+            if (more) drain_lazy();
+        }
+    };
+    finish_referenced();
+    define_decl_only_instances();
+    finish_referenced();
     fid_unit_start_ = func_by_id_.size();
     poly_unit_start_ = poly_classes_.size();
     unit_member_defs_ = false;
-    define_decl_only_instances();
     if (!contracts_.empty()) check_undefined_contracts();
     finish_noproto_calls(false);
     bool group_end = unit_langs_ ? lang_at(pos_ - 1) != lang_at(pos_) || !lang_at(pos_ - 1) : !cxx();
