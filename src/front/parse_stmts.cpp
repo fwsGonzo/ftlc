@@ -337,7 +337,7 @@ Stmt* Parser::asm_stmt(SrcLoc loc) {
     if constexpr (arch_info.arch == Arch::Riscv64)
         if (!known || !labels.empty()) return asm_blob_riscv(tmpl, outs, ins, clobbers, labels, loc);
     bool rbit = arch_info.arch == Arch::A64 && t == "rbit %0,%1", frequency = arch_info.arch == Arch::A64 && t == "mrs %0,cntfrq_el0",
-         timer = frequency || (arch_info.arch == Arch::A64 && t == "mrs %0,cntvct_el0");
+         timer = frequency || (arch_info.arch == Arch::A64 && (t == "mrs %0,cntvct_el0" || t == "mrs %x0,cntvct_el0"));
     if ((rbit || timer) && outs.size() == 1 && ins.size() == usize(rbit) && outs[0].con == "=r"
         && outs[0].e->is_lvalue() && outs[0].e->ty->is_integer() && outs[0].e->ty->size == 8
         && (timer || (ins[0].con == "r" && ins[0].e->ty->is_integer() && ins[0].e->ty->size == 8))) {

@@ -3970,6 +3970,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case AsmOp::Isb:
             case AsmOp::Nop:
             case AsmOp::FenceIo:
+            case AsmOp::Rbit:
+            case AsmOp::VirtualTimer:
             case AsmOp::ConstantP:
             case AsmOp::AsmStmt:
             case AsmOp::AsmImpossible: fatal("internal: AsmOp %d reached code generation", int(k));
