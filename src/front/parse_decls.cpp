@@ -7776,6 +7776,7 @@ Expr* Parser::qualified_member(Type* cls, SrcLoc loc) {
             lazy_named(todo[i]->sd, name);
             for (TemplateDef* m : todo[i]->sd->member_templates)
                 if (m->name == name) td = m, tds.push_back(m);
+            if (td) using_member_templates(todo[i], name, tds);
             for (const BaseSpec& b : todo[i]->sd->bases)
                 if (b.ty->is_struct()) todo.push_back(b.ty);
         }
