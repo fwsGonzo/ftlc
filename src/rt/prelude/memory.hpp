@@ -600,7 +600,7 @@ template <class T, bool Ov, class... A> shared_ptr<T> __ftl_make_shared1(A&&... 
   if constexpr (alignof(T) > 16) {
     shared_ptr<T> r;
     if constexpr (Ov) r = shared_ptr<T>(::new T);
-    else r = shared_ptr<T>(::new remove_const_t<T>(static_cast<A&&>(a)...));
+    else r = shared_ptr<T>(::new T(static_cast<A&&>(a)...));
     __ftl_cb_global(r);
     return r;
   } else {
@@ -609,7 +609,7 @@ template <class T, bool Ov, class... A> shared_ptr<T> __ftl_make_shared1(A&&... 
     __ftl_cb_one_guard g{b};
     T* p;
     if constexpr (Ov) p = ::new ((void*)b->st) T;
-    else p = ::new ((void*)b->st) remove_const_t<T>(static_cast<A&&>(a)...);
+    else p = ::new ((void*)b->st) T(static_cast<A&&>(a)...);
     g.b = nullptr;
     b->h.n = 1, b->h.w = 1, b->h.op = &B::run, b->h.obj = (void*)p;
     shared_ptr<T> r;
