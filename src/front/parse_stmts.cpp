@@ -3381,7 +3381,7 @@ Stmt* Parser::finish_return(Expr* e, const ReturnSyntax& syntax) {
                     if ((ms.kind == MoveSource::Local && ms.v->ty->kind != TypeKind::Array
                          && !(ms.v->ty->cv & Type::cv_volatile))
                         || (ms.kind == MoveSource::Param && ms.v->ty->base->is_struct()) || ms.kind == MoveSource::RRef)
-                        e->xvalue = true;
+                        e = as_xvalue(e);
                     Vec<Expr*> one{e};
                     conv_ctx_ = {ConvCtx::Return, e, e_from, pos_ - 1, {}};
                     Expr* c = construct(rt, slot, one, loc, in_runtime() ? InitKind::Direct : InitKind::Copy);
