@@ -172,11 +172,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 library = it->second.first == "env" ? libraries[0] : StringView(it->second.first);
                 symbol = it->second.second;
             }
-            if (library == "*") {   // found in one of the dylibs given: the loader looks it up
-                usize ord = macos_dylibs.size() == 1
-                    ? usize(find(libraries, StringView(macos_dylibs[0])) - libraries.begin()) + 1
-                    : 0;
-                imports.push_back({"_" + symbol, ord});
+            if (library == "*" || library == "*raw") {   // looked up by the loader; raw: an asm name, as written
+                imports.push_back({library == "*raw" ? symbol : "_" + symbol, 0});
                 continue;
             }
             auto at = find(libraries, library);
