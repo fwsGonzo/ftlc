@@ -4087,14 +4087,15 @@ int main(int argc, char** argv) {
         if (a->argc == 4 && !std::strcmp(a->argv[1], "--repl-worker")) {
             using namespace Ftl;
             repl_worker = true;
+            c_cell = StringView(a->argv[2]).ends_with(".c");
             char jobs[] = "-j", one[] = "1", cache[] = "--cache=off", opt[] = "-O3";
-            char emit[] = "--emit-function=ftl_cell", out[] = "-o";
-            char* av[] = {a->argv[0], jobs, one, cache, opt, emit, a->argv[2], out, a->argv[3], nullptr};
+            char emit[] = "--emit-function=ftl_cell", out[] = "-o", c17[] = "-std=c17";
+            char* av[] = {a->argv[0], jobs, one, cache, opt, emit, a->argv[2], out, a->argv[3], c_cell ? c17 : nullptr, nullptr};
             // One newline requests a rebuild. Diagnostics go to stderr.
             while (std::getchar() == '\n') {
                 reset_cell_diagnostics();
                 int rc = 1;
-                try { rc = main_on_large_stack(9, av); }
+                try { rc = main_on_large_stack(c_cell ? 10 : 9, av); }
                 catch (CellError&) {}
                 std::puts(rc ? "error" : "ok");
                 std::fflush(stdout);

@@ -2029,8 +2029,72 @@ Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(static_cast<const FuncCode*>(f.code)->a.code.size()), 0, 0};
 }
 
+// Link ordinary C helpers within one cell. The host resolves the remaining
+// calls and data addresses against the running session before publication.
+static void write_c_cell(const char* path, IR::Module& m, StringView name) {
+    Vec<Unique<FuncCode>> owned;
+    Vec<IR::Function*> pending;
+    for (auto* f : m.funcs) {
+        auto* code = static_cast<FuncCode*>(f->code);
+        owned.emplace_back(code);
+        if (!f->is_runtime && f->name == name && code && !code->a.code.empty()) pending.push_back(f);
+    }
+    if (pending.size() != 1) fatal("expected one definition of '{}'", name);
+    pending[0]->text_pos = 0;
+    A64Asm text;
+    for (usize i = 0; i < pending.size(); ++i) {
+        auto* f = pending[i];
+        const auto& code = *static_cast<FuncCode*>(f->code);
+        u32 base = u32(text.pos());
+        text.code.insert(text.code.end(), code.a.code.begin(), code.a.code.end());
+        for (const auto& c : code.calls) {
+            if (c.target->is_runtime || c.target->undefined || !c.target->code) continue;
+            if (c.target->text_pos == -1) {
+                c.target->text_pos = -2;
+                pending.push_back(c.target);
+            }
+        }
+        for (const auto& d : code.data) {
+            // The host loads the full address at ADRP, leaving the low offset zero.
+            if (d.kind == RelocKind::A64Lo12) continue;
+            if (d.kind != RelocKind::A64AdrPage21) fatal("unsupported live data reference");
+            if (d.is_string) {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (unsigned char ch : m.strings[d.index]) std::printf("%02x", unsigned(ch));
+                std::puts("00");
+                continue;
+            }
+            i32 index = d.index < 0 ? f->local_const_globals[-1 - d.index] : d.index;
+            const auto& g = m.globals[index];
+            if (g.name == ".LCV") {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (u8 ch : g.data) std::printf("%02x", unsigned(ch));
+                std::puts("");
+            } else {
+                std::printf("data %u %lld %s\n", base + d.at, (long long)d.addend, g.name.c_str());
+            }
+        }
+        f->text_pos = base;
+    }
+    for (auto* f : pending) {
+        for (const auto& c : static_cast<FuncCode*>(f->code)->calls) {
+            u32 at = u32(f->text_pos) + c.at;
+            if (c.target->text_pos < 0) {
+                std::printf("call %u %s\n", at, c.target->name.c_str());
+                continue;
+            }
+            i64 off = c.target->text_pos - at;
+            // Preserve BL versus a tail branch (B).
+            text.set(at, text.code[at + 3] & 0x80 ? bl(off) : b(off));
+        }
+    }
+    for (auto* f : m.funcs) f->code = nullptr;
+    write_output_file(path, {StringView(reinterpret_cast<const char*>(text.code.data()), text.pos())}, false);
+}
+
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
+    if (c_cell) return write_c_cell(path, m, opts_.emit_function);
     if (!opts_.emit_function.empty()) {
         Unique<FuncCode> selected;
         for (auto* f : m.funcs) {

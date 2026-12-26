@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+case ${1:-repl} in
+    repl)
+        clang -std=c17 -Wall -Wextra live.c repl.c -ledit -o "$tmp/repl"
+        "$tmp/repl" ;;
+    game|test-game)
+        clang -std=c17 -Wall -Wextra live.c game_host.c $(pkg-config --cflags --libs raylib) -o "$tmp/game"
+        if [ "$1" = game ]; then "$tmp/game"; else sh ../../tests/live-game.sh "$tmp/game"; fi ;;
+    *) echo "usage: $0 [repl|game|test-game]" >&2; exit 2 ;;
+esac

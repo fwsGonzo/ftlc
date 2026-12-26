@@ -481,7 +481,8 @@ void fold_unwritten_globals(Module& m) {
                 fatal("internal: fold_unwritten_globals: {} changed after lowering's scan", f->name);
 #endif
     m.global_uses_ready = false;
-    Vec<u8> written(n, 0), taken(n, 0);
+    // Live C globals can be written by previously compiled cells.
+    Vec<u8> written(n, c_cell), taken(n, c_cell);
     for (const Global& g : m.globals)
         for (const Global::Reloc& r : g.relocs)
             if (r.global_index >= 0 && usize(r.global_index) < n)
