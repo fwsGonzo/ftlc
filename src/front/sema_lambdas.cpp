@@ -389,7 +389,7 @@ Expr* Parser::lambda_expr(SrcLoc loc) {
     last_requires_ = 0;
     usize decl_from = pos_;
     if (is(Tok::LParen)) {
-        last_ret_cv_ = 0;
+        last_ret_cv_ = decl_cv_ = spec_cv_ = 0, spec_const_ = spec_const_kw_ = false;
         fty = declarator(void_type, nullptr, &params);
         decl_cv = fty->base == auto_ref_ret_ || fty->base == auto_ret_ ? last_ret_cv_ : 0;
         lam_noexcept = fty->kind == TypeKind::Func && fty->nx;
@@ -1039,7 +1039,7 @@ Func* Parser::instantiate_generic_lambda(Type* cls, Vec<Expr*>& args, SrcLoc loc
             declare(c.name, EntryKind::Var, v, 0, loc);
         }
     }
-    last_ret_cv_ = 0;
+    last_ret_cv_ = decl_cv_ = spec_cv_ = 0, spec_const_ = spec_const_kw_ = false;
     Type* fty = declarator(void_type, nullptr, &params);
     u8 decl_cv = fty->base == auto_ref_ret_ || fty->base == auto_ret_ ? last_ret_cv_ : 0;
     bool lam_strict = fty->kind == TypeKind::Func && fty->nx && last_noexcept_strict_;
