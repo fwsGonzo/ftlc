@@ -2097,6 +2097,7 @@ struct Preprocessor {
         } else if (q == "__has_builtin") {
             static const char* const lacks[] = {"__builtin_shufflevector", "__builtin_convertvector",
                 "__builtin_nondeterministic_value", "__builtin_is_implicit_lifetime", "__builtin_debugtrap",
+                "__builtin_nontemporal_load", "__builtin_nontemporal_store",
                 "__builtin_readcyclecounter", "__builtin_counted_by_ref", "__builtin_preserve_access_index",
                 "__builtin_allow_runtime_check", "__builtin_align_up", "__builtin_align_down", "__builtin_is_aligned",
                 "__builtin_is_cpp_trivially_relocatable", "__builtin_is_replaceable", "__builtin_is_within_lifetime",
