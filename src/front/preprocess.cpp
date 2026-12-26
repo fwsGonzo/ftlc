@@ -339,6 +339,7 @@ static bool linux_header(StringView n) {
 static bool apple_header(StringView n) {
     static const StringView names =
         " TargetConditionals.h Availability.h AvailabilityMacros.h AvailabilityVersions.h mach-o/dyld.h xlocale.h"
+        " CoreFoundation/CFTimeZone.h CoreFoundation/CFString.h CoreFoundation/CFBase.h"
         " mach/thread_policy.h mach/thread_act.h"
         " mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h"
         " mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h"

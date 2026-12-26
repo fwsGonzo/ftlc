@@ -1,6 +1,33 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
+//@section-cr CoreFoundation/CFTimeZone.h CoreFoundation/CFString.h CoreFoundation/CFBase.h
+#if defined(__APPLE__)
+typedef const void* CFTypeRef;
+typedef const struct __CFString* CFStringRef;
+typedef const struct __CFTimeZone* CFTimeZoneRef;
+typedef unsigned int CFStringEncoding;
+typedef long CFIndex;
+typedef unsigned char Boolean;
+enum { kCFStringEncodingUTF8 = 0x08000100 };
+CFTimeZoneRef __core_foundation_CFTimeZoneCopyDefault(void);
+CFStringRef __core_foundation_CFTimeZoneGetName(CFTimeZoneRef);
+CFIndex __core_foundation_CFStringGetLength(CFStringRef);
+CFIndex __core_foundation_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);
+Boolean __core_foundation_CFStringGetCString(CFStringRef, char*, CFIndex, CFStringEncoding);
+void __core_foundation_CFRelease(CFTypeRef);
+CFTimeZoneRef CFTimeZoneCopyDefault(void) { return __core_foundation_CFTimeZoneCopyDefault(); }
+CFStringRef CFTimeZoneGetName(CFTimeZoneRef z) { return __core_foundation_CFTimeZoneGetName(z); }
+CFIndex CFStringGetLength(CFStringRef s) { return __core_foundation_CFStringGetLength(s); }
+CFIndex CFStringGetMaximumSizeForEncoding(CFIndex n, CFStringEncoding e) {
+  return __core_foundation_CFStringGetMaximumSizeForEncoding(n, e);
+}
+Boolean CFStringGetCString(CFStringRef s, char* p, CFIndex n, CFStringEncoding e) {
+  return __core_foundation_CFStringGetCString(s, p, n, e);
+}
+void CFRelease(CFTypeRef v) { __core_foundation_CFRelease(v); }
+#endif
+
 //@section-cr execinfo.h mach/thread_policy.h mach/thread_act.h mach-o/dyld.h mach/mach_time.h sys/sysctl.h crt_externs.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h sys/event.h libkern/OSCacheControl.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h mm_malloc.h
 #if defined(__APPLE__)
 typedef int kern_return_t;

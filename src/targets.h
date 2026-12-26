@@ -79,7 +79,9 @@ inline constexpr HostPrefix target_host_prefixes[] = {{"__wasi_", "wasi_snapshot
 inline constexpr StringView target_start_hook = "__ftl_wasi_init";
 #elif defined(FTL_OS_MACOS)
 //@names-reported
-inline constexpr HostPrefix target_host_prefixes[] = {{"__darwin_", "/usr/lib/libSystem.B.dylib"}
+inline constexpr HostPrefix target_host_prefixes[] = {
+    {"__darwin_", "/usr/lib/libSystem.B.dylib"},
+    {"__core_foundation_", "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"}
 };
 //@end
 inline constexpr StringView target_start_hook = "__ftl_host_init";

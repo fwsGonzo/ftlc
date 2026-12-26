@@ -154,14 +154,21 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         else if (auto it = m.host_imports.find(r.func); r.func->text_pos < 0
                  && (it != m.host_imports.end() || target_host_function(r.func->name))
                  && import_index.try_emplace(r.func, imports.size()).second) {
+            // Resolve live host calls only, so unused frameworks add no load command.
+            StringView library;
+            String symbol;
             if (it == m.host_imports.end()) {
-                imports.push_back({"_" + r.func->name.substr(target_host_prefixes[0].prefix.size()), 1});
-                continue;
+                const auto& host = *std::ranges::find_if(target_host_prefixes, [&](const HostPrefix& h) {
+                    return r.func->name.starts_with(h.prefix);
+                });
+                library = host.module;
+                symbol = r.func->name.substr(host.prefix.size());
+            } else {
+                library = it->second.first == "env" ? libraries[0] : StringView(it->second.first);
+                symbol = it->second.second;
             }
-            StringView library =
-                it->second.first == "env" ? libraries[0] : StringView(it->second.first);
             auto at = find(libraries, library);
-            imports.push_back({"_" + it->second.second, usize(at - libraries.begin()) + 1});
+            imports.push_back({"_" + symbol, usize(at - libraries.begin()) + 1});
             if (at == libraries.end()) libraries.push_back(library);
         }
     }
