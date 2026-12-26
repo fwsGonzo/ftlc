@@ -1506,7 +1506,22 @@ const Vec<u32>* Parser::static_binding(usize at) {
     return &(sb_rewritten_[u32(at)] = std::move(names));
 }
 
-void Parser::bind_names(Var* obj, const Vec<u32>& names, Vec<Stmt*>& out, SrcLoc loc, bool global) {
+void Parser::expand_binding_pack(Vec<u32>& names, i64 elems) {
+    for (usize i = 0; i < names.size(); ++i) {
+        String s(interner().name(names[i]));
+        if (!s.ends_with("#-1")) continue;
+        u32 sym = interner().intern(s.substr(0, s.size() - 3));
+        Vec<u32> all(names.begin(), names.begin() + i);
+        for (i64 k = 0, n = elems - i64(names.size() - 1); k < n; ++k) all.push_back(pack_elem_sym(sym, int(k)));
+        all.insert(all.end(), names.begin() + i + 1, names.end());
+        names = std::move(all);
+        declare_pack(sym);
+        return;
+    }
+}
+
+void Parser::bind_names(Var* obj, const Vec<u32>& written, Vec<Stmt*>& out, SrcLoc loc, bool global) {
+    Vec<u32> names = written;
     auto add_local = [&](u32 name, Type* ty, SrcLoc at) {
         if (!global) return Parser::add_local(name, ty, at);
         String gn(interner().name(name));
@@ -1642,6 +1657,7 @@ void Parser::bind_names(Var* obj, const Vec<u32>& names, Vec<Stmt*>& out, SrcLoc
     if (o->ty->kind == TypeKind::Array) elems = o->ty->count;
     else if (o->ty->is_class())
         elems = count_if(o->ty->sd->fields, [](const Field& f) { return f.name != 0; });
+    if (elems >= 0) expand_binding_pack(names, elems);
     auto poison_names = [&] { for (u32 n : names) poison_.push_back({n, diag_errors() + 1, poison_inst()}); };
     if (cxx() && elems >= 0 && i64(names.size()) != elems && !in_runtime()) {
         poison_names();
@@ -1708,8 +1724,11 @@ void Parser::bind_anon_union(Var* v, SrcLoc loc) {
 Vec<u32> Parser::binding_names() {
     expect(Tok::LBrack);
     Vec<u32> names;
-    do names.push_back(expect(Tok::Ident).sym);
-    while (accept(Tok::Comma));
+    do {
+        bool pack = cxx() && accept(Tok::Ellipsis);
+        u32 sym = expect(Tok::Ident).sym;
+        names.push_back(pack ? pack_elem_sym(sym, -1) : sym);
+    } while (accept(Tok::Comma));
     expect(Tok::RBrack);
     return names;
 }

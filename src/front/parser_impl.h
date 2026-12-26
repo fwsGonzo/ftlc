@@ -5947,6 +5947,7 @@ class Parser {
     void extend_temp(Expr* x, usize tmark);
     Expr* temp_root(Expr* x, usize tmark);
     Vec<u32> binding_names();
+    void expand_binding_pack(Vec<u32>& names, i64 elems);
     bool is_init_list(Type* t);
     Expr* make_init_list(Type* il_ty, Expr* list, SrcLoc loc);
     Expr* list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k = InitKind::List);
