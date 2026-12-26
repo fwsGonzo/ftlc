@@ -271,6 +271,7 @@ extern Sanitize sanitize;
 inline bool signed_wrap = false;
 inline bool int_conversion_off = false;
 inline bool implicit_decl_off = false;
+inline bool native_object = false;
 inline bool profiling = false;
 inline int stack_protector = 0;
 inline bool dynamic_loading = false;

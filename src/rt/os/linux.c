@@ -224,7 +224,13 @@ long __ftl_dl_find(long* slot, const char* name) {
   ({ static long slot; __ftl_dl_call((long)(a), (long)(b), (long)(c), (long)(d), __ftl_dl_find(&slot, name)); })
 static __thread int __ftl_dl_failed;
 static long __ftl_dl_error;
+// (a program written with --native-object is linked with the system's C library, which these name)
+void* __ftl_libc_dlopen(const char*, int);
+void* __ftl_libc_dlsym(void*, const char*);
+int __ftl_libc_dlclose(void*);
+char* __ftl_libc_dlerror(void);
 void* dlopen(const char* file, int mode) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlopen(file, mode);
   if (__builtin_ftl_dlopen()) {
     __ftl_dl_find(&__ftl_dl_error, "dlerror");
     return (void*)__FTL_DL("dlopen", file, mode, 0, 0);
@@ -232,6 +238,7 @@ void* dlopen(const char* file, int mode) {
   return __ftl_dl_failed = 1, (void*)0;
 }
 void* dlsym(void* handle, const char* name) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlsym(handle, name);
   if (__builtin_ftl_dlopen()) {
     __ftl_dl_find(&__ftl_dl_error, "dlerror");
     return (void*)__ftl_dl_call((long)handle, (long)name, 0, 0, __ftl_dl_dlsym);
@@ -239,10 +246,12 @@ void* dlsym(void* handle, const char* name) {
   return __ftl_dl_failed = 1, (void*)0;
 }
 int dlclose(void* handle) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlclose(handle);
   if (__builtin_ftl_dlopen()) return (int)__FTL_DL("dlclose", handle, 0, 0, 0);
   return __ftl_dl_failed = 1, -1;
 }
 char* dlerror(void) {
+  if (__builtin_ftl_native_object()) return __ftl_libc_dlerror();
   if (__builtin_ftl_dlopen()) return (char*)__ftl_dl_call(0, 0, 0, 0, __ftl_dl_find(&__ftl_dl_error, "dlerror"));
   int failed = __ftl_dl_failed;
   __ftl_dl_failed = 0;
@@ -305,6 +314,7 @@ static struct __ftl_thread* __ftl_dl_thread_create(void* (*fn)(void*), void* arg
 }
 #endif
 __thread void (*__ftl_exit_notes_run)(void);
+void __ftl_libc_pthread_exit(void*);
 void __ftl_thread_exit(void* r) {
   struct __ftl_thread* t = __ftl_self_thread;
   __FTL_HANDLE(t)->result = r;
@@ -314,6 +324,7 @@ void __ftl_thread_exit(void* r) {
   __ftl_free_later(0);
   if (__FTL_XADD4(&__ftl_live_threads, -1) == 1) exit(0);
   if (!t) {
+    if (__builtin_ftl_native_object()) __ftl_libc_pthread_exit(r);
     __builtin_syscall(__FTL_NR_set_tid_address, (long)&__ftl_main_thread.tid);
     for (;;) __builtin_syscall(__FTL_NR_exit, 0);
   }
@@ -326,19 +337,31 @@ void __ftl_thread_exit(void* r) {
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) longjmp(((struct __ftl_dl_thread*)t)->env, 1);
 #endif
+  if (__builtin_ftl_native_object()) {
+    __FTL_STORE4(&t->tid, 0);
+    __ftl_futex_wake(&t->tid, 1);
+    __ftl_libc_pthread_exit(r);
+  }
   for (;;) __builtin_syscall(__FTL_NR_exit, 0);
 }
 void __ftl_thread_main(struct __ftl_thread* t) {
   __ftl_self_thread = t;
   __ftl_tid = (int)__builtin_syscall(__FTL_NR_gettid);
+  if (__builtin_ftl_native_object()) __FTL_STORE4(&t->tid, __ftl_tid);
   __ftl_tls_init();
   if (__FTL_LOADP(&__ftl_dead_owners)) __ftl_me_get();
   __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, (long)&t->sigmask, 0, 8);
   __ftl_thread_exit(t->fn(t->arg));
 }
+int __ftl_libc_pthread_join(unsigned long, void**);
 #if !defined(__ftl_host_os__)
+int __ftl_libc_pthread_create(unsigned long*, void*, long, void*);
+// The x64 backend replaces this body with the address of __ftl_thread_main.
+__attribute__((noinline)) long __ftl_host_entry(void) { return __builtin_syscall(__FTL_NR_getpid); }
 long __ftl_clone(long flags, char* stack, int* ptid, int* ctid, char* tls, struct __ftl_thread* t) {
   if (!flags) __ftl_thread_main(t);
+  if (__builtin_ftl_native_object())
+    return -__ftl_libc_pthread_create(&t->native_thread, 0, __ftl_host_entry(), t);
   return __builtin_syscall(__FTL_NR_clone, flags, (long)stack, (long)ptid, (long)ctid, (long)tls);
 }
 #endif
@@ -353,6 +376,10 @@ static void __ftl_stack_release(struct __ftl_thread* t) {
     return;
   }
 #endif
+  if (__builtin_ftl_native_object()) {
+    free((char*)t - 64);
+    return;
+  }
   if (__ftl_stack_cache_n == 16 || __ftl_stack_cache_bytes + t->map_size > (64L << 20)) {
     __builtin_syscall(__FTL_NR_munmap, (long)t->map, t->map_size);
     return;
@@ -400,6 +427,23 @@ struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long sta
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   if (!__ftl_threaded) __FTL_OSB(1), __ftl_sin_share();
   __ftl_threaded = 1;
+  if (__builtin_ftl_native_object()) {
+    if (stack) return 0;
+    // std::thread identifies the worker by the 64 bytes before its handle.
+    char* p = (char*)calloc(1, 64 + sizeof(struct __ftl_thread));
+    if (!p) return 0;
+    struct __ftl_thread* t = (struct __ftl_thread*)(p + 64);
+    t->tid = -1;
+    t->fn = fn;
+    t->arg = arg;
+    if (out) *out = (unsigned long)t;
+    __builtin_syscall(__FTL_NR_rt_sigprocmask, 2, 0, (long)&t->sigmask, 8);
+    __FTL_XADD4(&__ftl_live_threads, 1);
+    if (!__ftl_clone(1, 0, 0, 0, 0, t)) return t;
+    __FTL_XADD4(&__ftl_live_threads, -1);
+    free(p);
+    return 0;
+  }
   if (!stack) stack = __ftl_thread_stack;
 #if defined(__x86_64__) && !defined(__ftl_host_os__)
   if (__builtin_ftl_dlopen()) return __ftl_dl_thread_create(fn, arg, stack, out);
@@ -455,6 +499,12 @@ struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long sta
   return t;
 }
 void* __ftl_thread_join(struct __ftl_thread* t) {
+  if (__builtin_ftl_native_object()) {
+    if (__ftl_libc_pthread_join(t->native_thread, 0)) return 0;
+    void* r = t->result;
+    free((char*)t - 64);
+    return r;
+  }
   int tid;
   while ((tid = __FTL_LOAD4(&t->tid)) != 0) __builtin_syscall(__FTL_NR_futex, (long)&t->tid, 0, tid, 0, 0, 0);
   void* r = t->result;

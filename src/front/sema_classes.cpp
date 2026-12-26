@@ -694,7 +694,7 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
         }
     if (a.alias) alias_of_.push_back({f, a.alias - 1});
     if (a.section) f->asm_section = a.section;
-    if constexpr (target_has_host_names)
+    if (target_has_host_names || native_object)
         for (const LexResult::HostAttr& h : lx_.host_attrs) {
             if (h.at < from || h.at > a.at) continue;
             Array<u32, 3>& names = prog_.host_names[f];

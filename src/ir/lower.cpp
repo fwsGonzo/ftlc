@@ -470,15 +470,17 @@ class Lowerer {
             user = sh.node[nd].f;
             reach(*sh.node[nd].refs);
         }
-#if !defined(FTL_OS_LINUX)
-        lower_host_names(prog, mod,
-                         [](const Func* f) { return f->lower_node ? LowerShared::node_of(f).irf : nullptr; });
-#endif
+        if (!prog.host_names.empty())
+            lower_host_names(prog, mod,
+                             [](const Func* f) { return f->lower_node ? LowerShared::node_of(f).irf : nullptr; });
         if (!undefined_vars.empty() && opts.link) report_undefined_vars(undefined_vars);
         for (auto [g, u] : undefined) {
             Function* irf = LowerShared::node_of(g).irf;
             irf->undefined = true;
             if (g->runtime && target_host_function(irf->name)) continue;
+            constexpr StringView libc = "__ftl_libc_";
+            if (native_object && g->runtime && irf->name.starts_with(libc))
+                mod.host_imports[irf].second = irf->name.substr(libc.size());
             if (mod.host_imports.contains(irf)) continue;
             opts.undefined->push_back({g, u, irf});
         }

@@ -5071,8 +5071,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (dbg_) [[unlikely]] cfi(dw_rsp, 8, 0);
     }
     static inline const Vec<Function*> no_table_;
+    bool narrow_import(const Inst* c) const {
+        return native_object && c->callee && c->callee->undefined && (c->mem == Ty::I8 || c->mem == Ty::I16);
+    }
     bool tail_call(const Inst* c) const {
-        if (!opt_ || c->op != Op::Call || !c->callee || has_stack_args(c)) return false;
+        if (!opt_ || c->op != Op::Call || !c->callee || has_stack_args(c) || narrow_import(c)) return false;
         const Vec<Inst*>& in = c->block->insts;
         usize n = in.size();
         const Inst* hi = n >= 3 && in[n - 2]->op == Op::CallHi && in[n - 2]->ops[0] == c ? in[n - 2] : nullptr;
@@ -7830,6 +7833,11 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     out_.calls.push_back({a_.call(), i->callee});
                 }
                 if (stack_bytes) a_.alu_ri(Alu::Add, RSP, stack_bytes, true);
+                // SysV leaves the high bits of narrow results unspecified.
+                if (narrow_import(i)) {
+                    if (i->mem == Ty::I8) i->mem_signed ? a_.movsx8(RAX, RAX) : a_.movzx8(RAX, RAX);
+                    else i->mem_signed ? a_.movsx16(RAX, RAX) : a_.movzx16(RAX, RAX);
+                }
                 load_pinned_masks();
                 take_call_result(i);
                 restore_after_call(i);
@@ -8332,7 +8340,16 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
         out.a.byte(0xFF), out.a.byte(0xE2);
         return;
     }
-    if (f->is_runtime && !target_os_windows && (f->name == "__ftl_clone" || f->name == "__ftl_spawn_clone")) {
+    if (native_object && f->is_runtime && f->name == "__ftl_host_entry") {
+        // pthread_create needs a real code address, independent of FTLC function IDs.
+        Function* worker = find_function(m, "__ftl_thread_main");
+        if (!worker) fatal("missing native thread entry");
+        out.a.mov_r_i32(RAX, 0);
+        out.asm_calls.push_back({u32(out.a.pos() - 4), RelocKind::FuncAbs32, false, -1, 0, worker});
+        return out.a.ret();
+    }
+    if (f->is_runtime && !target_os_windows
+        && ((!native_object && f->name == "__ftl_clone") || f->name == "__ftl_spawn_clone")) {
         const char* child = f->name == "__ftl_clone" ? "__ftl_thread_main" : "__ftl_spawn_child";
         for (u8 b : {0x49, 0x89, 0xCA, 0xB8, 0x38, 0, 0, 0, 0x0F, 0x05, 0x48, 0x85, 0xC0, 0x75, 0x0C, 0x31, 0xED,
                      0x4C, 0x89, 0xCF})
@@ -8524,6 +8541,19 @@ static usize emit_cpu_check(Asm& a, u64 isa, StringView& msg) {
 
 static void emit_start(Image& img, const Module& m, bool stack_protector) {
     Function* exit_fn = find_function(m, "__ftl_exit");
+    if (native_object) {
+        // The system CRT calls main(argc, argv, envp) with libc TLS already set up.
+        img.a.push(RBP);
+        for (usize g = 0; g < m.globals.size(); ++g)
+            if (m.globals[g].name == "environ" || m.globals[g].name == "__ftl_envp") {
+                img.a.mov_mr(Mem{NoReg, NoReg, 1, 0}, RDX, 8);
+                img.add_abs({u32(img.a.last_abs_disp), i32(g), 0, false});
+            }
+        img.add_call(img.a.call(), m.main);
+        img.a.mov_rr(RDI, RAX, false);
+        img.add_call(img.a.call(), exit_fn);
+        return img.a.ud2();
+    }
     if constexpr (target_os_windows) {
         for (u8 b : {0x48, 0x83, 0xEC, 0x28, 0xDB, 0xE3, 0xBF})
             img.a.byte(b);

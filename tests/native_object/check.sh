@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Tests --native-object: calls into C libraries, threads, callbacks and Vulkan.
+# Usage: tests/native_object/check.sh [compiler]   (default: build/stage1)
+# Needs a C compiler. The Vulkan tests need its headers, loader and a 1.3 driver; the last one SDL3, glslc and a display.
+set -euo pipefail
+compiler=$(realpath "${1:-$(dirname "$0")/../../build/stage1}")
+cd "$(dirname "$0")"
+ulimit -c 0
+export FTLC_NOCACHE=1
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+has() { [ -e "/usr/include/$1" ]; }
+# Isolate SDK headers from glibc's copies of FTLC's standard headers.
+mkdir "$out/include"
+for sdk in SDL3 vulkan vk_video; do
+    if has "$sdk"; then ln -s "/usr/include/$sdk" "$out/include/$sdk"; fi
+done
+cc -O2 -shared -fPIC -pthread foreign.c -o "$out/libforeign.so"
+printf 'C++ cleanup\nC cleanup\n' > "$out/expected.log"
+build() { "$compiler" --native-object -isystem "$out/include" -I"$out" "$level" "$1.cpp" -o "$out/$1.o"; }
+vulkan=() skipped=()
+if has vulkan/vulkan.h; then vulkan=(-lvulkan); else skipped+=(vulkan); fi
+if has SDL3/SDL.h && command -v glslc > /dev/null; then
+    glslc --target-env=vulkan1.3 test.vert -o "$out/vert.spv"
+    glslc --target-env=vulkan1.3 test.frag -o "$out/frag.spv"
+else
+    skipped+=(present)
+fi
+
+for level in -O0 -O3; do
+    if [ ${#vulkan[@]} -gt 0 ]; then
+        build interop
+        cc -no-pie -pthread "$out/interop.o" -L"$out" -lforeign -Wl,-rpath,"$out" "${vulkan[@]}" -o "$out/interop"
+        timeout -k 1 10 "$out/interop" > "$out/cleanup.log"
+        cmp "$out/expected.log" "$out/cleanup.log"
+        rc=0
+        timeout -k 1 10 "$out/interop" exit > "$out/cleanup.log" || rc=$?
+        test "$rc" = 7
+        cmp "$out/expected.log" "$out/cleanup.log"
+
+        build callback
+        cc -no-pie -Wl,--export-dynamic-symbol=h2_debug "$out/callback.o" "${vulkan[@]}" -ldl -o "$out/callback"
+        timeout -k 1 10 "$out/callback"
+    fi
+    if [ -e "$out/frag.spv" ]; then
+        build present
+        cc -no-pie -pthread "$out/present.o" -lSDL3 "${vulkan[@]}" -o "$out/present"
+        timeout -k 1 30 "$out/present" 4 raw > "$out/$level.bgra"
+        test -s "$out/$level.bgra"
+    fi
+done
+if [ -e "$out/-O3.bgra" ]; then cmp "$out/-O0.bgra" "$out/-O3.bgra"; fi
+echo "native object: passed${skipped[*]:+ (not run here: ${skipped[*]})}"

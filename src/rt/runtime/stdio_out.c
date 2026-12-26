@@ -169,6 +169,7 @@ void __ftl_prof_write(const char* desc, long d, unsigned long* total, long n, co
   if (got != size || __builtin_syscall(__FTL_NR_renameat2, -100, tmp, -100, path, 0) != 0)
     __builtin_syscall(__FTL_NR_unlinkat, -100, tmp, 0);
 }
+void __ftl_libc_exit(int code);
 void __ftl_exit(int code) {
   if (__ftl_statics_hook) {
     __ftl_statics_hook();
@@ -177,7 +178,8 @@ void __ftl_exit(int code) {
   if (__ftl_atexit_hook) __ftl_atexit_hook();
   if (__ftl_fflush_hook) __ftl_fflush_hook();
   __ftl_flush();
-  __builtin_syscall(__FTL_NR_exit_group, code);
+  if (__builtin_ftl_native_object()) __ftl_libc_exit(code);
+  else __builtin_syscall(__FTL_NR_exit_group, code);
 }
 void exit(int code) { __ftl_exit(code); }
 

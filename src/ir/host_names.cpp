@@ -37,18 +37,18 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
         auto number = [](const Type* t) { return t->is_scalar() && t->size <= 8; };
         bool numbers =
             (f->ty->base->kind == TypeKind::Void || number(f->ty->base)) && std::ranges::all_of(f->ty->params, number);
-        if (f->va || !numbers)
+        if (f->va || !numbers || (native_object && f->ty->variadic))
             fatal(f->loc, "'{}' is imported or exported: its parameters and result must be numbers or pointers",
                   irf->name);
         if constexpr (target_os_unix) {
             auto code = [](const Type* t) { return t->kind == TypeKind::Ptr && t->base->kind == TypeKind::Func; };
-            if (any_of(f->ty->params, code))
+            if (any_of(f->ty->params, code) || (native_object && code(f->ty->base)))
                 fatal(
                     f->loc,
                     "'{}' is named to the host: a function pointer of FTLC's is no address the host can call: "
                     "declare the parameter void* and pass the address the system finds for a function with "
                     "export_name ({})",
-                    irf->name, arch_info.arch == Arch::A64 ? "dlsym" : "GetProcAddress");
+                    irf->name, target_os_windows ? "GetProcAddress" : "dlsym");
             usize darwin_off = 0, slot_off = 0;
             for (int left[2] = {8, 8}; const Type* t : f->ty->params)
                 if (arch_info.arch == Arch::A64 && --left[t->is_float()] < 0) {
