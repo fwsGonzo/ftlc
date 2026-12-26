@@ -4263,6 +4263,7 @@ struct Preprocessor {
             if (t == Tok::Assign && parens == 0) init = true;
             bool ends = t == Tok::Semi || (parens == 0 && (t == Tok::Assign || t == Tok::LBrace));
             if (ends && is_static && !is_const && !(call && t == Tok::LBrace) && (!inside || in_static)) file_state[id] = 2;
+            if (parens == 0 && t == Tok::Assign) is_static = false;
             if (t == Tok::LBrace) {
                 bool open = !inside && ns && !call;
                 if (!inside && !open) in_static = is_static && call;
