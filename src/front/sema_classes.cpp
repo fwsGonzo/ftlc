@@ -3186,7 +3186,7 @@ Type* Parser::class_body(Type* st, u32 name) {
                     Expr* c = class_array_init(var_ref(g, dloc), init, dloc);
                     fn_ = sv_fn;
                     Type* et = ft->elem();
-                    if ((is_constexpr || ds.is_constexpr) && !(full_dtor(et) && et->sd->dtor_observable)
+                    if ((is_constexpr || ds.is_constexpr)
                         && const_eval_into(g, c, g->data)) {
                         g->has_init = true;
                         g->const_agg = true;

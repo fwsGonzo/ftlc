@@ -7493,7 +7493,7 @@ void Parser::global_var_init(u32 name, Type* ty, DeclSpec& ds, SrcLoc loc) {
             Override sv(ce_no_ptr_int_, true);
             if (const_eval_into(g, c, g->data)) return void(g->has_init = true);
         }
-        if (ds.is_constexpr && !(full_dtor(et) && et->sd->dtor_observable) && const_eval_into(g, c, g->data)) {
+        if (ds.is_constexpr && const_eval_into(g, c, g->data)) {
             g->has_init = true;
             g->const_agg = true;
             g->ro_image = const_object(ty, ds);
