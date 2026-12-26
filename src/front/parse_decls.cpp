@@ -1876,7 +1876,7 @@ Type* Parser::enum_spec(StructDef* owner) {
         Type* prior = c_tag(typedef_named(name));
         type_lookup_ = false;
         if (Entry* tag = c_enum_tag(name)) prior = static_cast<Type*>(tag->p);
-        else if (prior && !in_runtime() && !typedef_enum(prior)) prior = nullptr;
+        else if (prior && !in_runtime() && !lookup(name)->rt) prior = nullptr;   // (a typedef of the same name)
         if (prior) {
             enum_ty = prior;
         } else if (!in_runtime()) {
