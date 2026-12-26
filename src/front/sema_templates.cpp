@@ -2317,6 +2317,8 @@ void Parser::template_decl(TemplateDef* pre) {
         skip_class_def(td);
         if (declared) *declared = td;
         else primary->partials.push_back(td);
+        if (tu_main_lines_ && !in_runtime())
+            softly([&] { return partial_pattern(primary, td, primary->params.size()), true; }, true);
         if (!primary->pending.empty()) {
             Vec<Type*> still;
             for (Type* st : std::move(primary->pending)) {
@@ -10612,8 +10614,19 @@ const Vec<TArg>* Parser::partial_pattern(TemplateDef* td, TemplateDef* ps, usize
         pos_ = ps->args_pos;
         bool sv = in_pattern_, sv_f = sfinae_fail_;
         in_pattern_ = true;
-        pat = parse_template_arg_list(td);
+        bool parsed = true;
+        if (tu_main_lines_ && ps->pos < tu_start_ && ps->pos >= user_start_)
+            parsed = softly([&] { return pat = parse_template_arg_list(td), true; }, true);
+        else pat = parse_template_arg_list(td);
         sfinae_fail_ = sv_f;
+        if (!parsed) {
+            in_pattern_ = sv;
+            if (ps->owner && ps->owner->is_struct()) pop_scope();
+            pop_scope();
+            restore(st);
+            static const Vec<TArg> none;
+            return ps->pattern_memo && ps->pattern_memo->primary == td ? &ps->pattern_memo->pat : &none;
+        }
         collapse_pack(td, pat);
         if (pat.size() < nargs && pat.size() < td->params.size()) {
             Vec<TArg> full;
