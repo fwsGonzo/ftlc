@@ -565,6 +565,7 @@ DeclSpec Parser::decl_spec_impl(Type* base) {
     int longs = 0, ints = 0;
     bool is_unsigned = false, is_signed = false, saw_short = false, int128 = false;
     i64 align_as = 0, vector_bytes = 0, mode_bytes = 0;
+    bool vector_dependent = false;
     bool gvec = false;
     bool saw_complex = false, saw_atomic = false, saw_volatile = false;
     SrcLoc complex_at{};
@@ -746,7 +747,12 @@ DeclSpec Parser::decl_spec_impl(Type* base) {
                     gvec = n == "__ftl_gvec_size";
                     next();
                     next();
-                    vector_bytes = const_int(conditional());
+                    if (Expr* bytes = conditional(); !in_pattern_) {
+                        vector_bytes = const_int(bytes);
+                    } else if (!constant_int(bytes, &vector_bytes) || vector_bytes < 0 || (base && is_dependent(base))) {
+                        vector_bytes = 1;
+                        vector_dependent = true;
+                    }
                     if (!vector_bytes) fatal(peek().loc(), "zero vector size");
                     expect(Tok::RParen);
                     continue;
@@ -1322,7 +1328,8 @@ Expr* e = expression();
             if (base != void_type) base = qualified_type(base, false);
             else base = volatile_void_ ? volatile_void_ : (volatile_void_ = qualified_type(base, false));
         }
-        if (vector_bytes) base = gvec ? cxx_gvec(base, vector_bytes, peek().loc()) : gnu_vector(base, vector_bytes, peek().loc());
+        if (vector_dependent) base = dep_type();
+        else if (vector_bytes) base = gvec ? cxx_gvec(base, vector_bytes, peek().loc()) : gnu_vector(base, vector_bytes, peek().loc());
         if (align_as > base->align && base->kind != TypeKind::Void) base = aligned_type(base, u32(align_as));
     }
     ds.ty = base;
