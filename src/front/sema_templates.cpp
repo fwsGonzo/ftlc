@@ -10732,7 +10732,10 @@ bool Parser::match_partial(TemplateDef* td, TemplateDef* ps, const Vec<TArg>& ar
             if (args[i].fn && !vt && j < ps->params.size() && ps->params[j].type_pos
                 && mentions_type_param(ps->params[j].type_pos)) {
                 Type* pt = partial_nttp_type(ps, j);
-                ok = ok && pt && d.type(pt, ptr(visible_func_type(args[i].fn)));
+                Type* ft = visible_func_type(args[i].fn);
+                if (ft->nx && pt && pt->kind == TypeKind::Ptr && pt->base->kind == TypeKind::Func && !pt->base->nx)
+                    ft = func(ft->base, ft->params, ft->variadic);
+                ok = ok && pt && d.type(pt, ptr(ft));
             } else if (vt && j < ps->params.size() && ps->params[j].type_pos) {
                 usize tp = ps->params[j].type_pos;
                 if ((vt->mem_of && toks_[tp].kind != Tok::KwAuto) || names_type_param(ps, tp)) {
