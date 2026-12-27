@@ -4355,10 +4355,15 @@ struct Preprocessor {
         }
     }
     String first_value(u32 n, u32 sym) const {
+        UnorderedSet<u32> seen;
+        return first_value(n, sym, seen);
+    }
+    String first_value(u32 n, u32 sym, UnorderedSet<u32>& seen) const {
+        if (!seen.insert(n).second) return "\x04";   // (headers can include each other)
         auto it = reads.find(n);
         for (u32 k = it == reads.end() ? 0 : it->second.first; it != reads.end() && k < it->second.second; ++k)
             if (const UnitChange& c = read_log[k]; c.kind == 2) {
-                if (String v = first_value(c.read, sym); v != "\x04") return v;
+                if (String v = first_value(c.read, sym, seen); v != "\x04") return v;
             } else if (c.kind < 2 && c.sym == sym) {
                 return c.kind ? macro_value(&c.m) : "\x01";
             }
