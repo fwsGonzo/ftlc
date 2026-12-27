@@ -2240,9 +2240,10 @@ Stmt* Parser::local_decl() {
             if (!cxx() && is(Tok::LBrace)) fatal_unsupported(dloc, Unsupported::nested_functions);
             if (cxx() && is(Tok::LBrace) && !in_runtime()) [[unlikely]]
                 missing_brace(dloc);
+            // (Not with force_global_: a class template named here would leave its parameters among the global names.)
+            if (cxx() && !in_runtime()) pos_ = dpos, ty = declarator(ds, &name, &fparams);
             bool sv = force_global_;
             force_global_ = true;
-            if (cxx() && !in_runtime()) pos_ = dpos, ty = declarator(ds, &name, &fparams);
             add_sret_param(ty, fparams, ds.ty);
             Vec<BlockDefaults> outer;
             if (cxx() && !in_runtime())

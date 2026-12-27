@@ -71,5 +71,8 @@ printf '#pragma once\nenum Level { Error = 1, Fatal, DFatal = NDEBUG ? Error : F
 printf '#define NDEBUG 1\n#include "lev.h"\nint take(Level l) { return l * 10 + DFatal; }\n' > lev1.cpp
 printf '#define NDEBUG 0\n#include "lev.h"\nextern "C" int tp(int);\nint main() { return take(DFatal) + tp(1) - 24; }\n' > lev2.cpp
 "$cc" -w lev1.cpp lev2.cpp tp.c -o lev 2> log && ./lev; check mixed-enumerators $? 0
+printf '#include <string>\n#include <unordered_map>\nusing M = std::unordered_map<std::string, int>;\ntemplate <int W> int build(int x) {\n    extern int helper(const std::unordered_map<std::string, int>& m, int);\n    return helper({{"a", x}}, W);\n}\nextern "C" int pick(int);\nint helper(const M& m, int n) { return m.at("a") + n; }\nint main() { return build<3>(2) + pick(1) - 7; }\n' > blk.cpp
+printf 'static const int K[2] = {1, 2};\nstatic const int V = 0;\nint pick(int i) { return K[i] + V; }\n' > pick.c
+"$cc" -w blk.cpp pick.c -o blk 2> log && ./blk; check block-extern-type $? 0
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
