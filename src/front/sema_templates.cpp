@@ -2498,7 +2498,8 @@ void Parser::template_decl(TemplateDef* pre) {
                 return;
             }
             if (fwd) inherit_template_defaults(old->params, td->params);
-            if (!fwd && tu_main_lines_ && depth() == 0 && class_body_depth_ == 0 && in_tu_main(loc) && old->class_fwd)
+            // (Also when a header defines what the file declared: the name ends with the file, and the header may be read again.)
+            if (!fwd && tu_main_lines_ && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && !td->runtime && old->class_fwd)
                 tu_prev_templates_[interner().intern(ns_prefix(td->ns) + String(interner().name(td->name)))] = old;
             if (!fwd) define_forward_template(old, td->params, td->pos);
             return;
@@ -2508,18 +2509,30 @@ void Parser::template_decl(TemplateDef* pre) {
             // The template that an earlier file spelled out itself, in the same words, is the same template.
             u32 key = interner().intern(ns_prefix(td->ns) + String(interner().name(td->name)));
             auto prev = tu_prev_templates_.find(key);
-            if (prev != tu_prev_templates_.end() && prev->second->pos < tu_start_
+            bool same_params = prev != tu_prev_templates_.end() && prev->second->pos < tu_start_
                 && std::ranges::equal(prev->second->params, td->params, [](const TParamDef& a, const TParamDef& b) {
                        return a.is_type == b.is_type && a.is_pack == b.is_pack && a.is_template == b.is_template;
-                   })
+                   });
+            if (same_params && prev->second->class_fwd && prev->second->ns == td->ns) {   // earlier files only declared it
+                TemplateDef* old = prev->second;
+                declare(td->name, EntryKind::Template, old, 0, loc);
+                if (fwd) inherit_template_defaults(old->params, td->params);
+                else define_forward_template(old, td->params, td->pos);
+                return;
+            }
+            if (same_params && !prev->second->class_fwd
                 && (fwd ? tu_unit_defines_same(td->name, td->ns, prev->second->pos + 2 + is_final_at(prev->second->pos + 2),
                                                prev->second->pos)
                         : same_template_head(prev->second->pos, td->pos)
                               && tu_first_difference(prev->second->pos, td->pos) == SIZE_MAX)) {
+                if (fwd) inherit_template_defaults(prev->second->params, td->params);
                 declare(td->name, EntryKind::Template, prev->second, 0, loc);
                 return;
             }
-            if (!fwd && in_tu_main(loc)) tu_prev_templates_[key] = td;
+            if (in_tu_main(loc)) {
+                if (fwd) tu_prev_templates_.try_emplace(key, td);
+                else tu_prev_templates_[key] = td;
+            }
         }
         declare(td->name, EntryKind::Template, td, 0, loc);
         return;

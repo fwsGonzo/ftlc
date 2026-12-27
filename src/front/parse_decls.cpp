@@ -1702,7 +1702,9 @@ Type* Parser::struct_spec() {
     if (is(Tok::LBrace) || (cxx() && is(Tok::Colon) && peek(1).kind != Tok::Colon)) {
         if (cxx() && !anon && st->sd->outer && st->sd->outer->is_struct() && st->sd->outer->sd->nested_named(name) != st)
             st->sd->outer->sd->add_nested(name, st);
-        if (tu_main_lines_ && (!anon || td_anon) && depth() == 0 && !st->sd->complete && in_tu_main(loc))
+        // (Also where a header defines what the file declared: the tag ends with the file, and the header may be read again.)
+        if (tu_main_lines_ && (!anon || td_anon) && depth() == 0 && !st->sd->complete
+            && (in_tu_main(loc) || (cxx() && any_of(tu_tags_, [&](const auto& t) { return t.second == st; }))))
             tu_tag_pos_[st] = pos_;
         if (is(Tok::LBrace)) {
             usize k = closer(pos_) - pos_;
