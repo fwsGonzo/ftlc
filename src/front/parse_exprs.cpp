@@ -4661,9 +4661,10 @@ Expr* Parser::primary_full() {
         if (Expr* r = nominated_call(u32(qns), id.sym, loc)) return r;
     if (e && e->kind == EntryKind::Func) {
         if ((e->value & fn_nttp_throws) && peek(1).kind == Tok::LParen) ++not_noexcept_;
-        auto sibling = [e](const Entry& o) {
+        auto sibling = [&](const Entry& o) {
             return (o.kind == EntryKind::Func || (o.kind == EntryKind::Template && !static_cast<TemplateDef*>(o.p)->is_class))
-                && o.ns == e->ns && o.depth == e->depth;
+                && o.depth == e->depth
+                && (o.ns == e->ns || (!e->depth && !o.rt && ns_effective(o.ns) == ns_effective(e->ns)));
         };
         bool usings = cxx() && e->ns != static_cast<Func*>(e->p)->ns && !e->rt
             && any_of(table_[id.sym], [&](const Entry& o) { return sibling(o) && o.p != e->p; });
