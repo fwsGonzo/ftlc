@@ -2,6 +2,7 @@
 # Usage: tests/driver.sh <ftlc>: checks of options and warnings, by issue number.
 set -u
 cc=$(realpath "$1") || exit 2
+here=$(realpath "$(dirname "$0")")
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cd "$tmp" || exit 2
 exec < /dev/null
@@ -79,5 +80,14 @@ printf '#pragma once\n#include "sink.h"\nnamespace n {\ntemplate <class M> const
 printf '#include "sinkdef.h"\ntemplate struct n::Sink<int>;\n' > sink1.cpp
 printf '#include "sink.h"\n#include <memory>\nextern "C" int tp(int);\nint main() { auto s = std::make_shared<n::Sink<int>>(); s->set("abc"); return s->name().size() + tp(1) - 6; }\n' > sink2.cpp
 "$cc" -w sink1.cpp tp.c sink2.cpp -o sink 2> log && ./sink; check mixed-late-instance $? 0
+if command -v ar > /dev/null; then
+    printf 'template <int W> struct Mach { Mach(); ~Mach(); int run(); };\n' > mach.h
+    printf '#include "mach.h"\ntemplate <int W> Mach<W>::Mach() {}\ntemplate <int W> Mach<W>::~Mach() {}\ntemplate <int W> int Mach<W>::run() { return W; }\ntemplate struct Mach<8>;\n' > mach.cpp
+    printf '#include "mach.h"\nint main() { Mach<8> m; return m.run() - 8; }\n' > usemach.cpp
+    "$cc" -c mach.cpp -o mach.o 2> log; "$cc" -c usemach.cpp -o usemach.o 2>> log; rm -f mach.a; ar qcS mach.a mach.o
+    "$cc" usemach.o mach.a -o usemach 2>> log && ./usemach; check archive-explicit-instance $? 0
+    for f in made main; do "$cc" -c "$here/multi/explicit_instance_of_header_members/$f.cpp" -o "$f.o" 2>> log; done; rm -f made.a; ar qcS made.a made.o
+    "$cc" main.o made.a -o usemade 2>> log && ./usemade; check archive-instance-by-address $? 0
+fi
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

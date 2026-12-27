@@ -3307,6 +3307,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (!object && !lx.plugins_used.empty())
         emitters = Plugin::with_hook(lx.plugins_used, true);
     Plugin::whole_program = !object;
+    parse_setup.for_object = object;
     parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
     Program prog = parse(lx, user_start, cxx);
     if (c_cell) live_layout(prog);

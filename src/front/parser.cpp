@@ -107,6 +107,10 @@ Program Parser::run() {
     if (stack_protector)
         for (const char* f : {"__ftl_ssp_init", "__stack_chk_fail"}) prog_.roots.push_back(rt(f));
     drain_lazy();
+    if (parse_setup.for_object)   // (other files can use an instance that this one only takes the address of)
+        for (usize k = 0; k < func_by_id_.size(); ++k)
+            if (Func* f = func_by_id_[k]; f->addr_evaluated && !f->body && !f->queued && f->lazy && !f->runtime)
+                f->queued = true, lazy_queue_.push_back(f), drain_lazy();
     f64 fv;
     for (auto [init, g, loc, name, instance] : constexpr_dyn_)
         if (i64 v; (!instance || g->referenced)
