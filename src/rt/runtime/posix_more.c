@@ -920,6 +920,7 @@ void syslog(int pri, const char* f, ...) {
   va_end(ap);
 }
 typedef struct { const char* dli_fname; void* dli_fbase; const char* dli_sname; void* dli_saddr; } Dl_info;
+#if defined(__ftl_host_os__) || !defined(__x86_64__)
 static int __ftl_dl_failed;
 void* dlopen(const char* file, int mode) { return __ftl_dl_failed = 1, (void*)0; }
 void* dlsym(void* handle, const char* name) { return __ftl_dl_failed = 1, (void*)0; }
@@ -930,6 +931,7 @@ char* dlerror(void) {
   return failed ? "FTLC does not support dynamic loading" : 0;
 }
 int dladdr(const void* addr, Dl_info* info) { return 0; }
+#endif
 #if !defined(__x86_64__)
 void* memset(void* d, int c, unsigned long n) {
   unsigned char* p = (unsigned char*)d;
@@ -1079,6 +1081,34 @@ void __builtin_ftl_vprefetch(const void* p, long hint) {}
 #endif
 int __ftl_main_argc(void) { long n; __ftl_main_argv_n(&n); return (int)n; }
 char** __ftl_main_argv(void) { long n; return __ftl_main_argv_n(&n); }
+// Executables have no unwind tables: a backtrace has no frames.
+int backtrace(void** buf, int n) { (void)buf; (void)n; return 0; }
+// "[0x1234]", as glibc writes an address that it has no name for.
+static int __ftl_address_text(char* o, void* a) {
+  unsigned long v = (unsigned long)a;
+  int n = 0, s = 60;
+  o[n++] = '[', o[n++] = '0', o[n++] = 'x';
+  while (s > 0 && !(v >> s & 15)) s -= 4;
+  for (; s >= 0; s -= 4) o[n++] = "0123456789abcdef"[v >> s & 15];
+  o[n++] = ']', o[n] = 0;
+  return n;
+}
+char** backtrace_symbols(void* const* buf, int n) {   // (one block: the caller frees only the array)
+  unsigned long k = n > 0 ? (unsigned long)n : 0;
+  char** r = (char**)malloc(k * (sizeof(char*) + 24) + 1);
+  if (!r) return 0;
+  char* text = (char*)(r + k);
+  for (unsigned long i = 0; i < k; i++) r[i] = text, text += __ftl_address_text(text, buf[i]) + 1;
+  return r;
+}
+void backtrace_symbols_fd(void* const* buf, int n, int fd) {
+  for (int i = 0; i < n; i++) {
+    char o[24];
+    int k = __ftl_address_text(o, buf[i]);
+    o[k++] = '\n';
+    if (write(fd, o, (unsigned long)k) < 0) return;
+  }
+}
 char** __ftl_main_envp(void) {
 #if __SIZEOF_POINTER__ == 4
   long n;
@@ -1089,6 +1119,8 @@ char** __ftl_main_envp(void) {
 }
 char* program_invocation_name;
 char* program_invocation_short_name;
+struct dirent64 { unsigned long d_ino; long d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; };
+struct dirent64* readdir64(DIR* d) { return (struct dirent64*)readdir(d); }
 void __ftl_progname_init(void) {
   if (program_invocation_short_name) return;
   long argc;
@@ -1097,4 +1129,16 @@ void __ftl_progname_init(void) {
   if (!program_invocation_name) program_invocation_name = name;
   char* s = strrchr(program_invocation_name, '/');
   program_invocation_short_name = s ? s + 1 : program_invocation_name;
+}
+struct mallinfo2 { unsigned long arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost; };
+struct mallinfo { int arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost; };
+struct mallinfo2 mallinfo2(void) {   // (the calling thread's live bytes: the one figure the allocator keeps)
+  struct mallinfo2 m = {0};
+  m.arena = m.uordblks = __ftl_mem_live > 0 ? (unsigned long)__ftl_mem_live : 0;
+  return m;
+}
+struct mallinfo mallinfo(void) {
+  struct mallinfo m = {0};
+  m.arena = m.uordblks = (int)mallinfo2().uordblks;
+  return m;
 }

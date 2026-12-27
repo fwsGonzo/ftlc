@@ -21,6 +21,15 @@
 
 namespace Ftl {
 
+// FTLC_SELF: the compiler built to run inside another program (src/jit/build.sh). It starts no threads.
+#if defined(FTLC_SELF)
+static int start_thread(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) { return EAGAIN; }
+#else
+static int start_thread(pthread_t* t, const pthread_attr_t* a, void* (*fn)(void*), void* arg) {
+    return pthread_create(t, a, fn, arg);
+}
+#endif
+
 thread_local Arena thread_arena;
 Arena& arena() { return thread_arena; }
 namespace {
@@ -110,7 +119,7 @@ void* new_arena_chunk(usize size) {
             if (!c.ready.empty()) m = take_back(c.ready);
         }
         pthread_t t;
-        if (start && pthread_create(&t, nullptr, chunk_prefetcher, nullptr) == 0) pthread_detach(t);
+        if (start && start_thread(&t, nullptr, chunk_prefetcher, nullptr) == 0) pthread_detach(t);
         c.wanted.notify_one();
         if (m) return m;
     }
@@ -167,7 +176,7 @@ void* create_workers(void* n) {
         pthread_attr_setstacksize(&attr, worker_stack);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_t t;
-        bool made = pthread_create(&t, &attr, pool_worker, nullptr) == 0;
+        bool made = start_thread(&t, &attr, pool_worker, nullptr) == 0;
         pthread_attr_destroy(&attr);
         if (!made) break;
     }
@@ -233,7 +242,7 @@ void run_on_workers(usize extra, const Function<void()>& job) {
         if (p.started < extra) {
             void* n = reinterpret_cast<void*>(extra - p.started);
             pthread_t t;
-            if (pthread_create(&t, nullptr, create_workers, n) == 0) pthread_detach(t);
+            if (start_thread(&t, nullptr, create_workers, n) == 0) pthread_detach(t);
             else create_workers(n);
             p.started = extra;
         }
@@ -251,6 +260,13 @@ void run_on_workers(usize extra, const Function<void()>& job) {
     p.running -= p.slots;
     p.slots = 0;
     p.done.wait(lock, [&] { return p.running == 0; });
+}
+
+void forget_threads() {
+    new (&pool()) Pool;
+    ChunkPrefetch& c = chunk_prefetch();
+    new (&c.mu) Mutex, new (&c.wanted) std::condition_variable;
+    c.started = false, c.taken = 0;
 }
 
 DeferredTask* TaskQueue::defer(Function<void()> fn) {
@@ -393,6 +409,9 @@ static int address_space_jobs() {
     return int(min<u64>(1 + rl.rlim_cur / 2 / worker_stack, 256));
 }
 int jobs() {
+#if defined(FTLC_SELF)
+    return job_count = 1;
+#else
     if (!job_count && job_request) job_count = min(job_request, address_space_jobs());
     if (!job_count) {
         CpuMask m{};
@@ -421,6 +440,7 @@ int jobs() {
         job_count = std::clamp(cpus > 0 ? min(n, cpus) : n, 1, address_space_jobs());
     }
     return job_count;
+#endif
 }
 static const char* min_parallel_work_env() {
     static const char* e = [] {
@@ -566,12 +586,16 @@ void alternate_signal_stack() {
 #endif
 }
 int run_with_large_stack(usize bytes, int (*fn)(void*), void* arg) {
+#if defined(FTLC_SELF)
+    set_stack_floor(bytes);   // (the loader's)
+    return fn(arg);
+#else
     LargeStackCall c{fn, arg, bytes, 0};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, bytes);
     pthread_t t;
-    bool made = pthread_create(&t, &attr, large_stack_entry, &c) == 0;
+    bool made = start_thread(&t, &attr, large_stack_entry, &c) == 0;
     pthread_attr_destroy(&attr);
     if (!made) {
         rlimit rl{};
@@ -581,6 +605,7 @@ int run_with_large_stack(usize bytes, int (*fn)(void*), void* arg) {
     }
     pthread_join(t, nullptr);
     return c.result;
+#endif
 }
 
 Interner global_interner;
@@ -727,7 +752,7 @@ void write_output_file(const char* path, InitList<StringView> parts, bool execut
     int err = put_all(fd);
     if (::close(fd) != 0 && !err) err = errno;
 #if defined(__linux__)
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
     constexpr long sys_renameat2 = 276;
 #else
     constexpr long sys_renameat2 = 316;

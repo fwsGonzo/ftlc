@@ -53,6 +53,7 @@ inline CpuMask cache_group(const CpuMask& allowed, int cpu, StringView l3, int j
     return g;
 }
 void front_end_cache_group(bool on);
+void forget_threads();   // in a new process, which has none
 
 void run_on_workers(usize extra, const Function<void()>& job);
 [[nodiscard]] bool in_parallel_job();

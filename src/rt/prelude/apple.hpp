@@ -1,9 +1,38 @@
 // MIT License, see LICENSE
 // Copyright (c) 2026 Rysana, Inc.
 
-//@section-cr mach-o/dyld.h mach/mach_time.h sys/sysctl.h crt_externs.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h sys/event.h libkern/OSCacheControl.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h mm_malloc.h
+//@section-cr CoreFoundation/CFTimeZone.h CoreFoundation/CFString.h CoreFoundation/CFBase.h
+#if defined(__APPLE__)
+typedef const void* CFTypeRef;
+typedef const struct __CFString* CFStringRef;
+typedef const struct __CFTimeZone* CFTimeZoneRef;
+typedef unsigned int CFStringEncoding;
+typedef long CFIndex;
+typedef unsigned char Boolean;
+enum { kCFStringEncodingUTF8 = 0x08000100 };
+CFTimeZoneRef __core_foundation_CFTimeZoneCopyDefault(void);
+CFStringRef __core_foundation_CFTimeZoneGetName(CFTimeZoneRef);
+CFIndex __core_foundation_CFStringGetLength(CFStringRef);
+CFIndex __core_foundation_CFStringGetMaximumSizeForEncoding(CFIndex, CFStringEncoding);
+Boolean __core_foundation_CFStringGetCString(CFStringRef, char*, CFIndex, CFStringEncoding);
+void __core_foundation_CFRelease(CFTypeRef);
+CFTimeZoneRef CFTimeZoneCopyDefault(void) { return __core_foundation_CFTimeZoneCopyDefault(); }
+CFStringRef CFTimeZoneGetName(CFTimeZoneRef z) { return __core_foundation_CFTimeZoneGetName(z); }
+CFIndex CFStringGetLength(CFStringRef s) { return __core_foundation_CFStringGetLength(s); }
+CFIndex CFStringGetMaximumSizeForEncoding(CFIndex n, CFStringEncoding e) {
+  return __core_foundation_CFStringGetMaximumSizeForEncoding(n, e);
+}
+Boolean CFStringGetCString(CFStringRef s, char* p, CFIndex n, CFStringEncoding e) {
+  return __core_foundation_CFStringGetCString(s, p, n, e);
+}
+void CFRelease(CFTypeRef v) { __core_foundation_CFRelease(v); }
+#endif
+
+//@section-cr execinfo.h mach/thread_policy.h mach/thread_act.h mach-o/dyld.h mach/mach_time.h sys/sysctl.h crt_externs.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h sys/event.h libkern/OSCacheControl.h libproc.h CommonCrypto/CommonRandom.h CommonCrypto/CommonCryptoError.h mm_malloc.h
 #if defined(__APPLE__)
 typedef int kern_return_t;
+int backtrace(void**, int);
+char** backtrace_symbols(void* const*, int);
 typedef struct mach_timebase_info { unsigned numer, denom; } mach_timebase_info_data_t;
 int _NSGetExecutablePath(char* buf, unsigned* n);
 unsigned long mach_absolute_time(void);
@@ -35,6 +64,12 @@ typedef unsigned mach_port_t, mach_port_name_t, task_t, task_name_t, thread_t, t
 typedef unsigned mach_msg_type_number_t, task_flavor_t;
 typedef int integer_t, policy_t, *task_info_t;
 typedef unsigned* thread_act_array_t;
+typedef mach_port_t thread_port_t;
+typedef natural_t thread_policy_flavor_t;
+typedef integer_t* thread_policy_t;
+typedef struct thread_affinity_policy { integer_t affinity_tag; } thread_affinity_policy_data_t, *thread_affinity_policy_t;
+mach_port_t pthread_mach_thread_np(unsigned long);
+kern_return_t thread_policy_set(thread_t, thread_policy_flavor_t, thread_policy_t, mach_msg_type_number_t);
 typedef unsigned long vm_address_t, vm_size_t, vm_offset_t, mach_vm_address_t, mach_vm_size_t;
 typedef struct { unsigned tv_sec; int tv_nsec; } mach_timespec_t;
 typedef struct { int seconds, microseconds; } time_value_t;

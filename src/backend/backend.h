@@ -11,6 +11,7 @@ namespace Ftl::Backend {
 
 struct CodegenOptions {
     const char* input = nullptr;
+    StringView emit_function;
     bool optimize = false;
     bool pie = false;
     u64 isa = 0;
@@ -18,6 +19,7 @@ struct CodegenOptions {
     bool frame_pointer = false;
     bool cxx = true;
     bool symbols = false;
+    bool no_rvv = false;
     int stack_protector = 0;
     IR::Function* stack_chk_fail = nullptr;
 };
@@ -54,7 +56,7 @@ class Executable final : public IR::FunctionSink {
     void begin(IR::Module& m) override;
     void take(IR::Function& f) override;
     bool memo(IR::Function& f, int level) override;
-#if defined(FTL_ARCH_X64)
+#if defined(FTL_ARCH_X64) || defined(FTL_ARCH_A64)
     bool take_copy(IR::Function& dup, const IR::Function& rep) override;
     bool same_code(const IR::Function& a, const IR::Function& b) override;
 #endif
@@ -99,6 +101,7 @@ enum class RelocKind : u8 {
     TableAbs32,  TpOff32,       A64Call26,   A64MovAbs32,  A64MovTpOff32,  A64AdrPage21,
     A64Lo12,     FuncTable64,   TableRel32,  ImageMark,    ImageOff32,
     A64TpSub12,
+    RvCall,      RvHi20,        RvLo12I,     RvLo12S,      RvTpHi20,       RvTpLo12I,     RvTpLo12S,
 };
 enum class ImageMark : u8 { Base, Relr, RelrEnd, Rela, RelaEnd, Relro, RelroEnd };
 struct Reloc {
@@ -125,6 +128,8 @@ struct FuncDebug {
     Vec<CfiRow> cfi;
     Vec<Pair<u8, i16>> saves;
     Vec<i32> var_off;
+    // With align set, a variable is at var_off from the CFA less frame, rounded down to align.
+    i32 frame = 0, align = 0;
 };
 constexpr i32 no_var_off = INT32_MIN;
 
@@ -136,6 +141,9 @@ struct ImportLibrary {
 };
 #endif
 inline bool windows_gui = false;
+#if defined(FTL_OS_MACOS)
+inline Vec<String> macos_dylibs;
+#endif
 
 struct LinkImage {
     u8* code = nullptr;
@@ -147,8 +155,10 @@ struct LinkImage {
     bool symbols = false;
     bool cxx = true;
     bool pie = false;
+    bool no_rvv = false;
     const char* input = nullptr;
     Vec<FuncDebug> funcs;
+    Vec<Pair<String, u32>> jit_imports;   // where in the code the address of a host function goes
 #if defined(FTL_OS_WINDOWS)
     Vec<ImportLibrary> imports;
     Vec<Pair<String, u32>> exports;
@@ -160,7 +170,7 @@ Vec<Pair<const char*, String>> dwarf_sections(
 );
 
 inline i32 add_tcb_global(IR::Module& m) {
-    if (target_os_unix && none_of(m.funcs, [](const auto* f) { return f->name == "__ftl_clone"; }))
+    if (target_os_unix && !dynamic_loading && none_of(m.funcs, [](const auto* f) { return f->name == "__ftl_clone"; }))
         for (auto& g : m.globals) g.tls = false;
     IR::Global tcb;
     tcb.name = "__ftl_tcb";

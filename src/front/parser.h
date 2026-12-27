@@ -17,11 +17,24 @@ struct ParseSetup {
     const Vec<Pair<u32, u32>>* foreign_reads = nullptr;
     const Vec<Vec<u32>>* unit_reads = nullptr;
     const Vec<Vec<u32>>* exact_reads = nullptr;
+    const Vec<u8>* unit_quoted = nullptr;   // whether each has std::quoted
     const Vec<u8>* unit_langs = nullptr;
     usize c_lib_begin = 0, c_lib_end = 0;
     bool main_optional = false;
+    bool for_object = false;   // other files can use what this one defines
 };
 extern ParseSetup parse_setup;
+
+// A link that keeps, or goes on from, what an earlier one had parsed before the units that change. See driver/relink.cpp.
+struct ParseCheckpoint {
+    usize unit = 0;           // the first unit that can differ in the next link (0: none)
+    u32 line = 0;             // where its text begins
+    void* parser = nullptr;   // the parser that stands before that unit
+    void (*leave)(bool plugins) = nullptr;
+    void (*accept)() = nullptr;
+    void (*decline)(const char* why) = nullptr;   // (does not return)
+};
+extern ParseCheckpoint parse_checkpoint;
 
 void report_unused_functions(const Program& prog, const UnorderedSet<const Func*>& reached);
 void report_inline_notes(const Program& prog, Vec<IR::InlineNote> notes);

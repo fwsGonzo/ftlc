@@ -16,7 +16,6 @@ long __ftl_now_ns(void) {
   __ftl_clock_gettime(1, ts);
   return ts[0] * 1000000000 + ts[1];
 }
-void* __ftl_self_tp(void) { return (void*)__builtin_ftl_asm(19); }
 int sched_yield(void);
 void __ftl_mutex_lock_slow(int* m) {
   for (int spin = 0; spin < 100; spin++) {
@@ -112,7 +111,7 @@ void __ftl_pcond_notify(int* c, int all) {
 }
 int __ftl_wait_seq[64][2];
 int* __ftl_wait_slot(const volatile void* p) { return __ftl_wait_seq[((unsigned long)p >> 4) & 63]; }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__riscv)
 #define __FTL_WAIT_LOAD(T, p) ((T)__builtin_ftl_asm(11 | sizeof(T) << 8, 0, (p)))
 #else
 #define __FTL_WAIT_LOAD(T, p) (*(volatile T*)(p))
@@ -180,12 +179,16 @@ struct __ftl_thread {
   void* (*fn)(void*);
   void* arg;
   void* result;
-  char* map;
+  union { char* map; unsigned long native_thread; };
   long map_size;
   struct __ftl_thread* next_dead;
   unsigned long sigmask;
 };
 __thread struct __ftl_thread* __ftl_self_thread;
+void* __ftl_self_tp(void) {
+  if ((__builtin_ftl_native_object() || __builtin_ftl_dlopen()) && __ftl_self_thread) return (char*)__ftl_self_thread - 64;
+  return (void*)__builtin_ftl_asm(19);
+}
 struct __ftl_thread __ftl_main_thread = {-1};
 #define __FTL_HANDLE(t) ((t) ? (t) : &__ftl_main_thread)
 __thread int __ftl_tid;
@@ -198,6 +201,7 @@ struct __ftl_thread* __ftl_detached;
 int __ftl_detached_lock;
 struct __ftl_thread* __ftl_thread_create(void* (*fn)(void*), void* arg, long stack, unsigned long* out);
 void* __ftl_thread_join(struct __ftl_thread* t);
+int __ftl_libc_pthread_detach(unsigned long thread);
 void __ftl_thread_detach(struct __ftl_thread* t) {
   if (t == &__ftl_main_thread) return;
   __ftl_spin_lock(&__ftl_detached_lock);
@@ -205,6 +209,7 @@ void __ftl_thread_detach(struct __ftl_thread* t) {
     __ftl_spin_unlock(&__ftl_detached_lock);
     return;
   }
+  if (__builtin_ftl_native_object()) __ftl_libc_pthread_detach(t->native_thread);
   t->detached = 1;
   t->next_dead = __ftl_detached;
   __ftl_detached = t;
@@ -567,14 +572,21 @@ static void __ftl_main_stack(long* lo, long* hi) {
   }
   close(fd);
 }
+#if defined(__x86_64__)
+void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi);
+#else
+void __ftl_dl_stack(struct __ftl_thread* t, long* lo, long* hi) {}
+#endif
 int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
+  if (__builtin_ftl_native_object()) return 95;
   struct __ftl_thread* h = __FTL_HANDLE((struct __ftl_thread*)t);
   pthread_attr_init(a);
   long lo = 0, hi = 0;
   if (h == &__ftl_main_thread) {
     a->__r[0] = 0;
     __ftl_main_stack(&lo, &hi);
-  } else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size;
+  } else if (__builtin_ftl_dlopen()) __ftl_dl_stack(h, &lo, &hi);
+  else lo = (long)h->map + 4096, hi = (long)h->map + h->map_size;
   a->__stack = hi > lo ? hi - lo : __ftl_thread_stack;
   a->__r[1] = lo + a->__stack;
   return 0;
@@ -631,7 +643,11 @@ void __ftl_cleanup_unwind(void) {
 }
 int pthread_yield(void) { return sched_yield(); }
 int __ftl_thread_tid(pthread_t t) {
-  if (t != (pthread_t)&__ftl_main_thread) return ((struct __ftl_thread*)t)->tid;
+  if (t != (pthread_t)&__ftl_main_thread) {
+    if (__builtin_ftl_dlopen())
+      while (__FTL_LOAD4(&((struct __ftl_thread*)t)->tid) == -1) sched_yield();
+    return ((struct __ftl_thread*)t)->tid;
+  }
   return __FTL_LOAD4(&__ftl_main_thread.tid) ? (int)__builtin_syscall(__FTL_NR_getpid) : 0;
 }
 int pthread_tryjoin_np(pthread_t t, void** res) {

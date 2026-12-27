@@ -48,7 +48,7 @@ enum class AsmOp : u8 {
     AtomicStore,   AtomicXchg,    AtomicXadd,    AtomicCas,     AtomicAnd,     AtomicOr,
     AtomicXor,     ThreadPtr,     ReturnAddr,    X87,           Fenv,          AtomicNand,
     NakedBlob,     Blob,          AtomicCas16,   ConstantP,     AsmImpossible, AsmStmt,
-    Trap,          Isb,           Nop,           A64Word,       ClearCache,
+    Trap,          Isb,           Nop,           A64Word,       ClearCache,    FenceIo,       Rbit,          VirtualTimer,
 };
 [[nodiscard]] constexpr bool asm_op_is_x86_only(AsmOp k) {
     switch (k) {
@@ -92,6 +92,12 @@ inline constexpr bool skip_teardown = false;
 #else
 inline constexpr bool skip_teardown = true;
 #endif
+
+inline bool repl_worker = false;
+inline bool relinking = false;   // the process went on from an earlier link's
+inline bool c_cell = false;
+struct CellError {};
+void reset_cell_diagnostics();
 
 inline constexpr usize arena_chunk_size = usize{2} << 20;
 void* new_arena_chunk(usize size = arena_chunk_size);
@@ -260,8 +266,19 @@ extern Sanitize sanitize;
 inline bool signed_wrap = false;
 inline bool int_conversion_off = false;
 inline bool implicit_decl_off = false;
+inline bool native_object = false;
+inline bool jit_image = false;   // --emit=jit-image: code a running program loads into itself
+inline u64 jit_base = 0x40000000;
 inline bool profiling = false;
 inline int stack_protector = 0;
+inline bool dynamic_loading = false;
+// A function pointer's value is a number, from first_fn. With --native-object it is an address too, which the system's
+// code can call: that of the number's slot, eight bytes each from native_fns, where the program puts jumps when it starts.
+inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200000;
+[[nodiscard]] inline i64 fn_pointer(i64 n) { return native_object ? native_fns + 8 * n : n; }
+[[nodiscard]] inline i64 fn_number(i64 p) { return !native_object ? p : p % 8 ? -1 : (p - native_fns) / 8; }
+// Values that are no function ids are addresses of the host's functions.
+[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || native_object || jit_image; }
 inline bool rounding_math = false;
 inline bool popcnt_insn = false;
 

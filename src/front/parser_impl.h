@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "arch/riscv64/rv_asm.h"
 #include "arch/x64/att_asm.h"
 #include "front/hooks.h"
 #include "front/conversion_sequence.h"
@@ -163,6 +164,8 @@ struct TemplateDecl {
     bool own_member_defs = false;
     bool sig_exact = false;
     bool deleted = false;
+    bool internal = false;     // a static function of a header, and one that other files read otherwise
+    bool view_exact = false;
     bool is_alias = false;
     u8 alias_simple = 0;
     u8 alias_self = 0;
@@ -192,6 +195,7 @@ struct TemplateDecl {
     String sig_shape;
     ThinVec<bool> pattern_defaults;
     LazyVec<TemplateDef*> partials;
+    bool other_unit = false;
     LazyVec<TemplateDef*> nested_defs;
     PartialPattern* pattern_memo = nullptr;
     Type* shape_of = nullptr;
@@ -360,13 +364,16 @@ struct Entry {
     bool rt = false;
     bool member = false;
     bool in_std = false;
+    bool exact = false;   // (an enumerator or typedef that other files have otherwise)
     u32 depth;
     void* p;
     i64 value;
     u32 ns = 0;
     u32 seq = 0;
+    u32 unit = 0;   // with several units: the one that declared it, from 1 (0: not kept)
+    u32 read = 0;   // the header read it stands in, if any
 
-    static constexpr i64 c_const_typedef = 2;
+    static constexpr i64 c_const_typedef = 2, c_enum_typedef = 3;   // (1: the tag of a defined C enum)
     Entry() = default;
     Entry(EntryKind k, u32 d, void* ptr, i64 v, bool in_rt = false, u32 n = 0, bool mem = false, bool std = false)
         : kind(k), rt(in_rt), member(mem), in_std(std), depth(d), p(ptr), value(v), ns(n) {}
@@ -385,6 +392,7 @@ struct NsInfo {
     Vec<usize> using_pos{};
     SrcLoc loc{};
     usize using_std_pos = 0;
+    usize declared_at = 0;
 };
 
 struct DeclSpec {
@@ -491,6 +499,7 @@ class TokenStream {
     usize capacity() const { return v_.capacity(); }
     void reserve(usize n) { v_.reserve(n), p_ = v_.data(); }
     void resize(usize n) { v_.resize(n), p_ = v_.data(); }
+    void resize(usize n, const Token& t) { v_.resize(n, t), p_ = v_.data(); }
     void push_back(const Token& t) { v_.push_back(t), p_ = v_.data(); }
     template <class It> void append(It from, It to) { v_.insert(v_.end(), from, to), p_ = v_.data(); }
     void erase(usize i) { v_.erase(v_.begin() + i); }
@@ -627,16 +636,22 @@ class Parser : TokenCursor, ParseState, SoftState {
             sym_co_yield_kw_ = interner().intern("__ftl_co_yield_kw");
             sym_co_ret_val_ = interner().intern("__ftl_co_ret_val");
         }
-        token_room_ = 65536 + lx.lazy_bytes / 2 + lx.lib_demand_room + coro_room;
-        usize room = toks_.size() + token_room_ + min<usize>(lx.plugin_attrs.size() * 16384, usize{1} << 22);
+        // The copies that pack expansions leave go here, and the tokens cannot move: address space, which costs nothing unused.
+        token_room_ = (usize{1} << 21) + toks_.size() / 8 + lx.lazy_bytes / 2 + lx.lib_demand_room + coro_room;
+        // (the units after a checkpoint can get longer)
+        usize grow = parse_checkpoint.unit && !parse_checkpoint.parser ? toks_.size() / 64 + (usize{1} << 18) : 0;
+        usize room = toks_.size() + grow + token_room_ + min<usize>(lx.plugin_attrs.size() * 16384, usize{1} << 22);
         if (room > UINT32_MAX) fatal("too many tokens: a compile holds at most 4G (token positions are 32-bit)");
         toks_.reserve(room);
+        if (grow) toks_.resize(toks_.size() + grow, Token(toks_.back()));
         prog_end_ = toks_.size();
         if (unit_langs_) {
             lib_cxx_ = cxx;
             user_end_ = toks_.size();
             c_lib_begin_ = parse_setup.c_lib_begin;
             c_lib_end_ = parse_setup.c_lib_end;
+        }
+        if (unit_langs_ || view_filter_) {
             unit_starts_.push_back(user_start_);
             for (usize i = user_start_; i < toks_.size(); ++i)
                 if (toks_[i].kind == Tok::Ident && toks_[i].sym == sym_tu_end_) unit_starts_.push_back(i + 1);
@@ -657,8 +672,13 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
 
     Program run();
+    struct Checkpoint;
+    void mark_checkpoint(Checkpoint& c) const;
+    Program resume(Parser& now, const Checkpoint& was, const Checkpoint& is);
 
    private:
+    Program parse_units();
+    void leave_checkpoint();
     LexResult& lx_;
     usize user_start_;
     usize user_pos_ = 0;
@@ -807,6 +827,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 stmt_expr_depth_ = 0;
     UnorderedMap<Func*, Function<void()>> late_lambdas_;
     UnorderedMap<Func*, ThinVec<PlainPair<u32, TArg>>> lambda_dflt_bindings_;
+    UnorderedMap<Func*, Vec<Pair<u32, Entry>>> lambda_dflt_names_;
+    void outer_local_names(Vec<Pair<u32, Entry>>& out);
     Vec<Type*> poly_classes_;
     usize poly_unit_start_ = 0;
     bool unit_member_defs_ = false;
@@ -916,6 +938,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Vec<u32> own;
         Vec<Type*> classes;
         bool lib_class = false;
+        bool lib_enum = false;
         bool global_user = false;
         bool unnamed = false;
         u32 epoch = UINT32_MAX;
@@ -1118,7 +1141,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     TemplateDef* named_template(StringView name);
     Func* instantiate_func(TemplateDef* td, const Vec<TArg>& args);
     void skip_template_arg(const TemplateDef* td);
-    bool direct_init_parens(usize k);
+    bool direct_init_parens(usize k, const TemplateDef* td);
     bool lt_compares(usize k, const TemplateDef* td);
     bool attach_out_of_line(Func* f);
     bool attach_nested_out_of_line(Func* f, Type* inst, const Vec<u32>& path);
@@ -1143,6 +1166,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool tt_arg_fits(const TParamDef& p, TemplateDef* a);
     TemplateDef* ttp_placeholder(const TParamDef& p, usize index) const;
     TemplateDef* template_name_arg();
+    TemplateDef* function_wrapper_template(bool move_only);
     TemplateDef* member_template_arg();
     bool bind_ttp(Type* pat, Type* at, Vec<TArg>& out, TBound& bound);
     TemplateDef* alias_of_template(TemplateDef* a);
@@ -1166,10 +1190,27 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool member_path_written(usize k, u32 cname, const Vec<u32>& path, u32 name);
     bool member_class_member_def(usize k, u32 cname, u32 name);
     bool static_def_for(const TemplateDef* m, Type* inst);
+    const void* replaced_class_ = nullptr;
+    // The names that ended with an earlier file: its templates still find them when a later file instantiates them.
+    UnorderedMap<u64, Vec<Entry>> ended_names_;   // (by unit << 32 | name)
+    Vec<usize> tu_starts_;
+    Vec<u32> group_ends_;   // by unit: the last one of its group, with which the names of the group's headers ended
+    const Vec<Entry>* ended_entries(u32 sym, bool group = false) const;
+    const Entry* ended_name(u32 sym, i64 ns = -1) const;
+    UnorderedMap<const Func*, Func*> ended_tails_;   // the last of each chain of static functions in ended_names_
+    Vec<u32> ended_unnamed_;                          // unnamed namespaces that ended with their files
+    void ended_func(u32 sym, Func* f);
+    u32 ended_ns(u32 n) const;
+    usize home_pos() const;
+    Vec<Pair<usize, usize>> copy_homes_;   // copied tokens' start, and where the parser was in the text they are of
+    const Entry* own_unit_first(u32 sym, const Entry* e) const;
+    UnorderedMap<u32, TemplateDef*> tu_prev_templates_;
     bool names_own_params(const TemplateDef* m, usize lt, usize end) const;
     bool heads_another_spec(const TemplateDef* m, usize q, const TemplateDef* own, const TemplateDef* ct);
     bool primary_args_written(const TemplateDef* def) const;
     UnorderedMap<Type*, Pair<Type*, TemplateDef*>> nested_pending_;
+    UnorderedMap<usize, TemplateDef*> nested_inline_defs_;
+    bool defer_nested_body(Type* st, u32 name, bool packed);
     bool lazy_member_skip(StructDef* sd);
     struct LazySkip {
         u32 name = 0;
@@ -1242,6 +1283,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
     void bind_template_param(u32 sym, const TArg& a);
     void bind_template_params(const ThinVec<PlainPair<u32, TArg>>& b);
+    static int bound_by_class(Type* cls, const PlainPair<u32, TArg>& b);
     static const TArg& arg_at(const Vec<TArg>& args, usize i) { return args[i]; }
     static const TArg& arg_at(const ThinVec<PlainPair<u32, TArg>>& args, usize i) { return args[i].second; }
     template <class Args> static void pair_params(const ThinVec<TParamDef>& ps, const Args& args, ThinVec<PlainPair<u32, TArg>>& out) {
@@ -1587,7 +1629,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool var_template_decl(TemplateDef* td);
     bool member_var_template_def(TemplateDef* td);
     TemplateDef* extern_var_template(const TemplateDef* td) const;
-    bool earlier_unit_template(const TemplateDef* td) const;
+    bool earlier_unit_template(const TemplateDef* td);
     bool base_pack_pattern(Vec<Type*>& bases);
     Expr* var_template_ref(TemplateDef* td, SrcLoc loc);
     TemplateDef* member_var_template_ooc(TemplateDef* td, usize* init);
@@ -1736,6 +1778,13 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<Func*> dispatch_order_;
     UnorderedMap<Func*, u32> dispatch_version_;
     bool in_user_std_ = false;
+    Vec<Pair<usize, usize>> user_stds_;   // the bodies of the program's own `namespace std`
+    bool at_user_std() const { return !user_stds_.empty() && in_user_std_body(pos_); }
+    bool in_user_std_body(usize at) const {
+        auto it = std::ranges::upper_bound(user_stds_, at, {}, &Pair<usize, usize>::first);
+        return it != user_stds_.begin() && at < (--it)->second;
+    }
+    bool std_entry_over(const Entry& x) const;
     bool force_global_ = false;
     bool qualified_call_ = false;
     u8 conv_ref_ = 0;
@@ -1851,6 +1900,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     int partial_spec_order(TemplateDef* td, TemplateDef* x, TemplateDef* y);
     TemplateDef* pick_partial(TemplateDef* td, const Vec<TArg>& args, Vec<TArg>& out);
     u64 fixed_partial_args(const TemplateDef* td, const TemplateDef* ps, const Vec<TArg>& pat) const;
+    void note_partial(TemplateDef* ps);
+    void add_partial(TemplateDef* primary, TemplateDef* ps);
     const Vec<TArg>* partial_pattern(TemplateDef* td, TemplateDef* ps, usize nargs);
     Type* partial_nttp_type(TemplateDef* ps, usize j);
     bool saw_ellipsis_ = false;
@@ -1872,6 +1923,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Type* member_fn_type(Func* f, Type* cls);
     Func* member_fn_overload_for(Expr* e, Type* to);
     Expr* resolve_member_fn_pointer(Expr* e, Type* to);
+    Func* static_overload_for(const Expr* e, Type* fty);
     struct MfpSet {
         Type* cls;
         Vec<Func*> all;
@@ -1902,6 +1954,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* fp_wide_call(Expr* id, const Vec<Expr*>& args, bool sse, SrcLoc loc);
     Expr* fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc);
     Stmt* fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc);
+    bool inactive_inline_target(Func* f) const;
     bool build_fp_wide();
     Func* fp_wide_[2] = {nullptr, nullptr};
     Vec<Func*> fp_wide_fns_, fp_data_fns_;
@@ -1929,6 +1982,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     static u8 cv_through(Type* t) { return u8(ref_cv(t) | unref(t)->cv); }
     int closure_accepts(Type* callee, ListRef<Type*> args, bool pred);
     int shape_concept(const ConceptDef* cd, const Vec<TArg>& args);
+    bool concept_hides_outer(u32 sym) const;
     bool eval_concept(ConceptDef* cd, Vec<TArg> args);
     bool concept_id_at(usize k);
     bool type_constraint(TArg first);
@@ -2209,6 +2263,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         }
     }
     void skip_class_qualifier();
+    const Entry* specialized_template(u32 name);
     TemplateDef* class_qual_tmpl_ = nullptr;
     bool tuple_like(Type* t, u8 cv = 0);
     bool lib_tuple_like(Type* t) const;
@@ -3061,6 +3116,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 find_member_off(Type* cls, HookId field);
     bool decl_internal_ = false;
     Vec<Pair<u32, void*>> tu_local_;
+    Vec<TemplateDef*> tu_partials_, group_partials_;
     UnorderedSet<Func*> tu_funcs_;
     Vec<Pair<u32, Func*>> tu_main_funcs_;
     UnorderedSet<Func*> tu_hdr_redeclared_;
@@ -3084,6 +3140,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     void unit_funcs_end();
     Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
     Vec<Pair<u32, Type*>> tu_tags_;
+    Vec<Pair<u32, Type*>> tu_covered_tags_;   // headers' classes, while a file has its own of the name
     Vec<Pair<u32, void*>> group_local_;
     Vec<Pair<u32, Var*>> header_statics_;
     Vec<Pair<u32, Type*>> group_tags_;
@@ -3156,6 +3213,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool tu_var_definition(Var* g, SrcLoc loc, bool no_init);
     bool weak_definition() const;
     bool weak_attr_ahead() const;
+    mutable Vec<usize> weak_attr_at_;
+    mutable usize weak_attrs_seen_ = SIZE_MAX, unit_end_of_ = 0, unit_end_at_ = 0;
     UnorderedMap<const void*, Pair<usize, u32>> weak_unit_;
     bool weak_in_unit(const void* e) const {
         auto it = weak_unit_.find(e);
@@ -3212,7 +3271,17 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool class_redefined(Type* st, SrcLoc loc);
     void skip_class_body();
     bool unit_defines_tag(u32 name);
-    bool tu_unit_defines_same(u32 name, usize pos);
+    bool tu_unit_defines_same(u32 name, u32 ns, usize pos, usize head = 0, bool enums = false);
+    usize unit_of(usize pos) const {
+        return usize(std::upper_bound(unit_starts_.begin(), unit_starts_.end(), pos) - unit_starts_.begin());
+    }
+    bool same_word(const Token& x, const Token& y) const;
+    bool same_word(usize a, usize b) const { return same_word(toks_[a], toks_[b]); }
+    bool same_but_bodies(usize a, usize b) const;
+    bool own_file_body(const Func* f) const;
+    usize class_first_difference(usize a, usize b, u32 name, SrcLoc loc);
+    bool is_final_at(usize k) const { return toks_[k].kind == Tok::Ident && toks_[k].sym == S_final; }
+    bool same_template_head(usize a, usize b) const;
     struct TuEnum {
         u32 key;
         Type* t;
@@ -3220,12 +3289,13 @@ class Parser : TokenCursor, ParseState, SoftState {
     };
     Vec<TuEnum> tu_enums_;
     UnorderedMap<u32, TuTag> tu_prev_enums_;
-    struct UnitTagDef {
+    struct UnitTag {
         u32 name;
-        usize pos;
-        String scope;
+        bool is_enum;
+        usize at, key_at;   // its body, and its class or enum key
+        String ns;
     };
-    Vec<UnitTagDef> tu_unit_defs_;
+    Vec<UnitTag> tu_unit_defs_;
     struct PolyBase {
         Vec<Type*> derived;
         u32 version = 1;
@@ -3251,8 +3321,21 @@ class Parser : TokenCursor, ParseState, SoftState {
     u32 read_of_line(u32 line) const;
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
+    usize seeing_unit() const;
+    bool exact_views_ = false;   // some function, template, typedef or enumerator of a header differs between files
+    bool other_units_template(const TemplateDef* td) const;
     bool view_hides(const void* p, bool enums = false) const;
-    bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
+    bool unit_hides(const void* p, usize unit, bool enums = false) const;
+    bool unplaced_inst() const;
+    bool entry_unseen(const Entry& e) const;
+    bool other_reading_only(const Entry& e) const;
+    bool matching_decl_ = false;
+    const Entry* lookup_prior(u32 sym, i64 ns = -1);
+    void declared_again(u32 sym, EntryKind kind, u32 ns, usize at);
+    bool fn_hidden(Func* f) {
+        return (f->view_kept && fn_view_hides(f)) || (!ended_tails_.empty() && other_files_static(f));
+    }
+    bool other_files_static(const Func* f) const;
     bool fn_view_hides(Func* f);
     static const void* ns_view_key(u64 id) { return reinterpret_cast<const void*>(uptr(id) * 2 + 1); }
     mutable Vec<u32> ns_view_seen_;
@@ -3321,6 +3404,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Vec<u32> lines;
         bool indirect = false;
         bool own_labels = false;
+        String section;
         UnorderedMap<String, Pair<Var*, usize>> data;
         struct DataRef {
             Var* in;
@@ -3378,12 +3462,19 @@ class Parser : TokenCursor, ParseState, SoftState {
     Stmt* asm_impossible_stmt(SrcLoc loc);
     Stmt* not_constant(Stmt* s, SrcLoc loc);
     void asm_directives(String& text, SrcLoc loc);
+    Stmt* asm_blob_riscv(
+        const String& tmpl, Vec<AsmOperand>& outs, Vec<AsmOperand>& ins, const Vec<String>& clobbers,
+        const Vec<u32>& labels, SrcLoc loc
+    );
     Stmt* asm_blob(
         const String& tmpl, Vec<AsmOperand>& outs, Vec<AsmOperand>& ins, const Vec<String>& clobbers,
         const Vec<u32>& labels, SrcLoc loc
     );
     Vec<Stmt*> fn_try_prefix_;
     void finish_exceptions();
+    void jit_exceptions();
+    void native_exceptions();
+    Func* call_by_address(Func* d, Type* ret);
     String exc_type_name(Type* t);
     Expr* throw_to_terminate(Expr* e, SrcLoc loc);
     void exc_current_body();
@@ -3446,6 +3537,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         bool built_raw = false;
         bool user_call = false;
         u8 null_arm_mode = 0;
+        Func* by_address = nullptr;
     };
     struct FpCand {
         Func* f;
@@ -3455,10 +3547,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     Vec<FpCand> fp_cands_;
     usize fp_cands_epoch_ = 0;
     UnorderedMap<Func*, i64> func_ids_;
+    // A non-null owner is the only inline function that took this declaration's address.
+    UnorderedMap<Func*, Func*> inline_addr_owner_;
     Vec<Func*> func_by_id_;
-    static constexpr i64 first_func_id = 16;
+    static constexpr i64 first_func_id = first_fn;
     Func* func_of_id(i64 id) const {
-        u64 k = u64(id - first_func_id);
+        u64 k = u64(fn_number(id) - first_func_id);
         return k < func_by_id_.size() ? func_by_id_[k] : nullptr;
     }
     usize fid_unit_start_ = 0;
@@ -3538,6 +3632,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     Expr* wrapper_copy_source(Type* cls, Expr* c, SrcLoc loc);
     Expr* call_function(Expr* w, Vec<Expr*>& args, SrcLoc loc);
     bool build_fn_dispatchers();
+    bool more_units_ = false;
     struct LiveObj {
         Var* v;
         u32 depth;
@@ -3739,6 +3834,10 @@ class Parser : TokenCursor, ParseState, SoftState {
     [[gnu::noinline]] Stmt* contract_body_end(ContractBody* cb, Stmt* b);
     [[gnu::noinline]] ContractBody* post_exit_begin(Func* f);
     u8 contracts() const;
+    bool no_char8() const {
+        return cxx() && !in_runtime()
+            && (unit_no_char8 && tu_count_ < unit_no_char8->size() ? (*unit_no_char8)[tu_count_] : lex_options.no_char8);
+    }
     [[gnu::always_inline]] bool contract_token(usize k) const {
         return toks_[k].kind == Tok::Ident && (toks_[k].sym == S_pre || toks_[k].sym == S_post) && toks_[k + 1].kind == Tok::LParen;
     }
@@ -5044,7 +5143,12 @@ class Parser : TokenCursor, ParseState, SoftState {
     Type* ordering_named(StringView n) {
         return ordering_type(n == "strong_ordering" ? 0 : n == "weak_ordering" ? 1 : 2);
     }
-    bool is_ordering_name(const Token& t, int q = qual_none) const;
+    bool is_ordering_name(const Token& t, int ns = qual_none) const;
+    // qual_chain gives 0 for ::std::, too: what stands before the token at `at` tells.
+    int past_global_std(int ns, usize at) const {
+        return ns == 0 && at > 2 && toks_[at - 1].kind == Tok::ColonColon && toks_[at - 2].kind == Tok::Ident
+                && toks_[at - 2].sym == S_std ? int(qual_std) : ns;
+    }
     static bool lvalue_like(const Expr* e) { return e->is_lvalue() || (e->kind == ExprKind::Comma && e->lv_comma); }
     static bool c_literal_comma(const Expr* e) {
         return e->kind == ExprKind::Comma && e->b->kind == ExprKind::Var && e->b->var->is_temp
@@ -5243,7 +5347,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool templated_member(const Func* f) const;
     void using_member_templates(Type* cls, u32 name, Vec<TemplateDef*>& tds);
     bool via_using(const StructDef* sd, u32 name, const Type* base) const;
-    static void static_member_templates(Type* c, u32 name, Vec<TemplateDef*>& tds);
+    void static_member_templates(Type* c, u32 name, Vec<TemplateDef*>& tds);
     Expr* static_fn_ref(Vec<Func*>& cands, Vec<TemplateDef*>& tds, SrcLoc loc);
     Vec<TemplateDef*> first_base_member_templates(u32 name, bool static_only);
     Expr* primary_member_paths(const Token& id, const Entry* e, bool qualified, SrcLoc loc);
@@ -5538,6 +5642,19 @@ class Parser : TokenCursor, ParseState, SoftState {
     const auto* enum_scope(const Type* t) const { auto d = enum_def(t); return d && d->defined ? &d->scope : nullptr; }
     const Vec<Pair<u32, i64>>* using_enum_scope(Type*& et);
     bool enum_is(const Type* t, bool EnumDef::* flag) const { auto d = enum_def(t); return d && d->*flag; }
+    // C keeps enum tags apart from typedef names; here both are entries, so a tag is told by its value or type.
+    bool typedef_enum(const Type* t) const { return enum_is(t, &EnumDef::c) || enum_is(t, &EnumDef::c_fwd); }
+    i64 c_typedef_value(const Type* t) const { return !cxx() && typedef_enum(t) ? Entry::c_enum_typedef : 0; }
+    bool c_tag_entry(const Entry& e) const {
+        return !cxx() && e.kind == EntryKind::Type && !e.rt
+            && (e.value == 1 || (e.value == 0 && typedef_enum(static_cast<const Type*>(e.p))));
+    }
+    const Entry* past_c_tag(u32 sym, const Entry* tag) const;
+    Entry* c_enum_tag(u32 name) {
+        for (usize i = name < table_.size() ? table_[name].size() : 0; i-- > 0;)
+            if (c_tag_entry(table_[name][i])) return &table_[name][i];
+        return nullptr;
+    }
     bool c_enum(const Type* t) const { return !cxx() && enum_is(t, &EnumDef::c); }
     bool scoped_enum(const Type* t) const { return t->is_enum && enum_is(t, &EnumDef::scoped); }
     NameSlots no_slots_;
@@ -6126,6 +6243,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     void extend_temp(Expr* x, usize tmark);
     Expr* temp_root(Expr* x, usize tmark);
     Vec<u32> binding_names();
+    void expand_binding_pack(Vec<u32>& names, i64 elems);
     bool is_init_list(Type* t);
     Expr* make_init_list(Type* il_ty, Expr* list, SrcLoc loc);
     Expr* list_init(Type* cls, Expr* obj, Expr* list, SrcLoc loc, InitKind k = InitKind::List);

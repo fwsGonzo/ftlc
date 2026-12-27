@@ -340,6 +340,8 @@ struct HeaderInt {
 };
 const HeaderInt* find_header_int(StringView name);
 bool builtin_header(StringView name, bool cxx, bool angled = false);
+bool header_gates_macros(StringView name);
+inline bool header_macros_per_unit = false;
 bool gnu_type_trait_name(StringView name);
 int tgmath_generic(StringView name);
 u32 first_non_keyword_sym();
@@ -354,15 +356,19 @@ struct LexOptions {
     bool optimize_size = false;
     bool cxx26 = false;
     bool hardened = false;
+    bool exceptions = true, rtti = true;
     bool spellings = false;
     bool plugin_trace = false;
+    bool no_char8 = false;   // u8 literals are char: before C++20, or -fno-char8_t
+    u8 contracts = 0;
+    u32 defer_line = 0;
     const Vec<u8>* unit_langs = nullptr;
     Vec<Pair<const char*, const char*>> c_ranges;
     const Vec<LineMapEntry>* line_map = nullptr;
     struct ProgramFiles* files = nullptr;
     StringView defer_macros;
-    u32 defer_line = 0;
-    u8 contracts = 0;
+    usize kept_units = 0;   // those before this one are kept for the next link, and were read at kept_time
+    i64 kept_time = 0;
 };
 extern LexOptions lex_options;
 enum : u8 { ContractIgnore = 1, ContractObserve, ContractEnforce, ContractQuickEnforce };
@@ -401,6 +407,7 @@ struct ProgramFiles {
     Vec<Pair<u32, u32>> line_reads;
     Vec<Vec<u32>> unit_read_sets;
     Vec<Vec<u32>> unit_exact_reads;
+    Vec<u8> unit_quoted;
     i32 target(u32 line) const {
         auto it = std::lower_bound(includes.begin(), includes.end(), line,
                                    [](const Pair<u32, i32>& a, u32 l) { return a.first < l; });
@@ -411,9 +418,11 @@ extern bool x87_long_double;
 extern bool c_before_c23;
 extern i64 c_stdc_version;
 extern bool gnu89_inline;
+inline bool native_libc = false;
 extern bool fcommon;
 extern const Vec<u8>* unit_contracts;
 extern const Vec<u8>* unit_common;
+extern const Vec<u8>* unit_no_char8;
 extern Vec<Pair<String, String>> macro_prefix_map;
 extern Vec<Pair<u32, String>> unit_base_files;
 void lex(StringView src, LexResult& out, bool lazy_bodies = false,

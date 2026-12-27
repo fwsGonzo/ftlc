@@ -155,6 +155,16 @@ typedef struct { int __count; unsigned int __value; } mbstate_t;
 #define __FTL_FE_OVERFLOW 4
 #define __FTL_FE_UNDERFLOW 8
 #define __FTL_FE_INEXACT 0x10
+#elif defined(__riscv)
+#define __FTL_FE_DOWNWARD 2
+#define __FTL_FE_UPWARD 3
+#define __FTL_FE_TOWARDZERO 1
+#define __FTL_FE_ALL_EXCEPT 0x1f
+#define __FTL_FE_DIVBYZERO 8
+#define __FTL_FE_OVERFLOW 4
+#define __FTL_FE_UNDERFLOW 2
+#define __FTL_FE_INEXACT 1
+#define __FTL_FE_INVALID 0x10
 #else
 #define __FTL_FE_DOWNWARD 0x400
 #define __FTL_FE_UPWARD 0x800
@@ -165,7 +175,9 @@ typedef struct { int __count; unsigned int __value; } mbstate_t;
 #define __FTL_FE_UNDERFLOW 0x10
 #define __FTL_FE_INEXACT 0x20
 #endif
+#ifndef __FTL_FE_INVALID
 #define __FTL_FE_INVALID 1
+#endif
 #ifndef __cplusplus
 typedef __typeof__(nullptr) nullptr_t;
 #if defined(__APPLE__)

@@ -238,12 +238,58 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"__NR_sched_getaffinity", 204}, {"MINSIGSTKSZ", 2048}, {"SIGSTKSZ", 8192}, {"SYS_getcpu", 309},
     {"__NR_getcpu", 309}, {"SYS_waitid", 247}, {"__NR_waitid", 247}, {"SYS_pidfd_send_signal", 424},
     {"__NR_pidfd_send_signal", 424}, {"__NR_clone", 56}, {"__NR_futex", 202},
-    {"SYS_perf_event_open", 298}, {"__NR_perf_event_open", 298}, {"SYS_personality", 135}, {"__NR_personality", 135},
-    {"SYS_arch_prctl", 158}, {"__NR_arch_prctl", 158}, {"SYS_sched_getaffinity", 204}};
-#elif defined(FTL_ARCH_A64)
-static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZERO", 2}, {"FE_OVERFLOW", 4},
-    {"FE_UNDERFLOW", 8}, {"FE_INEXACT", 16}, {"FE_ALL_EXCEPT", 31}, {"FE_TONEAREST", 0}, {"FE_DOWNWARD", 0x800000},
-    {"FE_UPWARD", 0x400000}, {"FE_TOWARDZERO", 0xc00000}, {"FP_ILOGB0", -2147483647}, {"FP_ILOGBNAN", 2147483647},
+    {"SYS_clone3", 435}, {"SYS_dup3", 292}, {"SYS_copy_file_range", 326}, {"SYS_renameat2", 316}, {"SYS_splice", 275},
+    {"SYS_vmsplice", 278}, {"SYS_tee", 276}, {"SYS_sched_getaffinity", 204}, {"SYS_set_robust_list", 273},
+    {"SYS_rseq", 334}, {"SYS_membarrier", 324}, {"SYS_perf_event_open", 298}, {"SYS_seccomp", 317}, {"SYS_capget", 125},
+    {"SYS_capset", 126}, {"SYS_personality", 135}, {"SYS_ptrace", 101}, {"SYS_process_vm_readv", 310},
+    {"SYS_process_vm_writev", 311}, {"SYS_pidfd_getfd", 438}, {"SYS_faccessat2", 439}, {"SYS_execveat", 322},
+    {"SYS_userfaultfd", 323}, {"SYS_bpf", 321}, {"SYS_arch_prctl", 158}, {"SYS_inotify_init1", 294},
+    {"SYS_signalfd4", 289}, {"SYS_timerfd_create", 283}, {"SYS_getdents", 78}, {"SYS_mknod", 133}, {"SYS_mbind", 237},
+    {"SYS_get_mempolicy", 239}, {"SYS_set_mempolicy", 238}, {"SYS_move_pages", 279}, {"SYS_mincore", 27},
+    {"SYS_msync", 26}, {"SYS_mlock2", 325}, {"SYS_futex_waitv", 449}, {"__NR_clone3", 435}, {"__NR_dup3", 292},
+    {"__NR_copy_file_range", 326}, {"__NR_renameat2", 316}, {"__NR_splice", 275}, {"__NR_vmsplice", 278},
+    {"__NR_tee", 276}, {"__NR_set_robust_list", 273}, {"__NR_rseq", 334}, {"__NR_membarrier", 324},
+    {"__NR_perf_event_open", 298}, {"__NR_seccomp", 317}, {"__NR_capget", 125}, {"__NR_capset", 126},
+    {"__NR_personality", 135}, {"__NR_ptrace", 101}, {"__NR_process_vm_readv", 310}, {"__NR_process_vm_writev", 311},
+    {"__NR_pidfd_getfd", 438}, {"__NR_faccessat2", 439}, {"__NR_execveat", 322}, {"__NR_userfaultfd", 323},
+    {"__NR_bpf", 321}, {"__NR_arch_prctl", 158}, {"__NR_inotify_init1", 294}, {"__NR_signalfd4", 289},
+    {"__NR_timerfd_create", 283}, {"__NR_getdents", 78}, {"__NR_mknod", 133}, {"__NR_mbind", 237},
+    {"__NR_get_mempolicy", 239}, {"__NR_set_mempolicy", 238}, {"__NR_move_pages", 279}, {"__NR_mincore", 27},
+    {"__NR_msync", 26}, {"__NR_mlock2", 325}, {"__NR_futex_waitv", 449}, {"__NR_read", 0}, {"__NR_write", 1},
+    {"__NR_open", 2}, {"__NR_close", 3}, {"__NR_stat", 4}, {"__NR_fstat", 5}, {"__NR_lstat", 6}, {"__NR_poll", 7},
+    {"__NR_lseek", 8}, {"__NR_mmap", 9}, {"__NR_mprotect", 10}, {"__NR_munmap", 11}, {"__NR_brk", 12},
+    {"__NR_rt_sigaction", 13}, {"__NR_rt_sigprocmask", 14}, {"__NR_ioctl", 16}, {"__NR_pread64", 17},
+    {"__NR_pwrite64", 18}, {"__NR_readv", 19}, {"__NR_writev", 20}, {"__NR_access", 21}, {"__NR_pipe", 22},
+    {"__NR_select", 23}, {"__NR_sched_yield", 24}, {"__NR_mremap", 25}, {"__NR_madvise", 28}, {"__NR_dup", 32},
+    {"__NR_dup2", 33}, {"__NR_nanosleep", 35}, {"__NR_getpid", 39}, {"__NR_sendfile", 40}, {"__NR_socket", 41},
+    {"__NR_connect", 42}, {"__NR_accept", 43}, {"__NR_sendto", 44}, {"__NR_recvfrom", 45}, {"__NR_sendmsg", 46},
+    {"__NR_recvmsg", 47}, {"__NR_shutdown", 48}, {"__NR_bind", 49}, {"__NR_listen", 50}, {"__NR_getsockname", 51},
+    {"__NR_getpeername", 52}, {"__NR_socketpair", 53}, {"__NR_setsockopt", 54}, {"__NR_getsockopt", 55},
+    {"__NR_fork", 57}, {"__NR_vfork", 58}, {"__NR_execve", 59}, {"__NR_exit", 60}, {"__NR_wait4", 61},
+    {"__NR_kill", 62}, {"__NR_uname", 63}, {"__NR_fcntl", 72}, {"__NR_flock", 73}, {"__NR_fsync", 74},
+    {"__NR_fdatasync", 75}, {"__NR_truncate", 76}, {"__NR_ftruncate", 77}, {"__NR_getcwd", 79}, {"__NR_chdir", 80},
+    {"__NR_rename", 82}, {"__NR_mkdir", 83}, {"__NR_rmdir", 84}, {"__NR_unlink", 87}, {"__NR_readlink", 89},
+    {"__NR_chmod", 90}, {"__NR_gettimeofday", 96}, {"__NR_getrlimit", 97}, {"__NR_getuid", 102}, {"__NR_getgid", 104},
+    {"__NR_geteuid", 107}, {"__NR_getppid", 110}, {"__NR_epoll_create", 213}, {"__NR_getdents64", 217},
+    {"__NR_clock_gettime", 228}, {"__NR_clock_nanosleep", 230}, {"__NR_exit_group", 231}, {"__NR_epoll_wait", 232},
+    {"__NR_epoll_ctl", 233}, {"__NR_tgkill", 234}, {"__NR_openat", 257}, {"__NR_newfstatat", 262},
+    {"__NR_epoll_pwait", 281}, {"__NR_accept4", 288}, {"__NR_eventfd2", 290}, {"__NR_epoll_create1", 291},
+    {"__NR_pipe2", 293}, {"__NR_prlimit64", 302}, {"__NR_memfd_create", 319}, {"__NR_statx", 332},
+    {"__NR_io_uring_setup", 425}, {"__NR_io_uring_enter", 426}, {"__NR_io_uring_register", 427},
+    {"__NR_close_range", 436}, {"__NR_ioprio_set", 251}, {"__NR_ioprio_get", 252}, {"__NR_epoll_pwait2", 441},
+    {"__NR_pidfd_open", 434}};
+#elif defined(FTL_ARCH_A64) || defined(FTL_ARCH_RISCV64)
+static constexpr HeaderInt arch_header_ints[] = {
+#if defined(FTL_ARCH_RISCV64)
+    {"FE_INEXACT", 1}, {"FE_UNDERFLOW", 2}, {"FE_OVERFLOW", 4}, {"FE_DIVBYZERO", 8}, {"FE_INVALID", 16},
+    {"FE_TOWARDZERO", 1}, {"FE_DOWNWARD", 2}, {"FE_UPWARD", 3},
+    {"O_DIRECTORY", 0200000}, {"O_NOFOLLOW", 0400000}, {"O_DIRECT", 040000}, {"O_TMPFILE", 020200000},
+#else
+    {"FE_INVALID", 1}, {"FE_DIVBYZERO", 2}, {"FE_OVERFLOW", 4}, {"FE_UNDERFLOW", 8}, {"FE_INEXACT", 16},
+    {"FE_DOWNWARD", 0x800000}, {"FE_UPWARD", 0x400000}, {"FE_TOWARDZERO", 0xc00000},
+    {"O_DIRECTORY", 040000}, {"O_NOFOLLOW", 0100000}, {"O_DIRECT", 0200000}, {"O_TMPFILE", 020040000},
+#endif
+    {"FE_ALL_EXCEPT", 31}, {"FE_TONEAREST", 0}, {"FP_ILOGB0", -2147483647}, {"FP_ILOGBNAN", 2147483647},
     {"SYS_read", 63}, {"SYS_write", 64}, {"SYS_close", 57}, {"SYS_fstat", 80}, {"SYS_lseek", 62}, {"SYS_mmap", 222},
     {"SYS_mprotect", 226}, {"SYS_munmap", 215}, {"SYS_brk", 214}, {"SYS_rt_sigaction", 134},
     {"SYS_rt_sigprocmask", 135}, {"SYS_ioctl", 29}, {"SYS_pread64", 67}, {"SYS_pwrite64", 68}, {"SYS_readv", 65},
@@ -261,14 +307,48 @@ static constexpr HeaderInt arch_header_ints[] = {{"FE_INVALID", 1}, {"FE_DIVBYZE
     {"SYS_accept4", 242}, {"SYS_eventfd2", 19}, {"SYS_epoll_create1", 20}, {"SYS_pipe2", 59}, {"SYS_prlimit64", 261},
     {"SYS_getrandom", 278}, {"__NR_getrandom", 278}, {"SYS_memfd_create", 279}, {"SYS_statx", 291},
     {"SYS_io_uring_setup", 425}, {"SYS_io_uring_enter", 426}, {"SYS_io_uring_register", 427}, {"SYS_close_range", 436},
-    {"SYS_ioprio_set", 30}, {"SYS_ioprio_get", 31}, {"SYS_epoll_pwait2", 441}, {"O_DIRECTORY", 040000},
-    {"O_NOFOLLOW", 0100000}, {"O_DIRECT", 0200000}, {"SYS_pidfd_open", 434}, {"O_TMPFILE", 020040000},
+    {"SYS_ioprio_set", 30}, {"SYS_ioprio_get", 31}, {"SYS_epoll_pwait2", 441}, {"SYS_pidfd_open", 434},
     {"SYS_sched_setaffinity", 122}, {"__NR_sched_setaffinity", 122}, {"__NR_sched_getaffinity", 123},
     {"SYS_getcpu", 168}, {"__NR_getcpu", 168}, {"SYS_waitid", 95}, {"__NR_waitid", 95},
     {"SYS_pidfd_send_signal", 424}, {"__NR_pidfd_send_signal", 424}, {"__NR_clone", 220}, {"__NR_futex", 98},
-    {"SYS_perf_event_open", 241}, {"__NR_perf_event_open", 241}, {"SYS_personality", 92}, {"__NR_personality", 92},
-    {"SYS_sched_getaffinity", 123},
-#if defined(FTL_OS_MACOS)
+    {"SYS_clone3", 435}, {"SYS_dup3", 24}, {"SYS_copy_file_range", 285}, {"SYS_renameat2", 276}, {"SYS_splice", 76},
+    {"SYS_vmsplice", 75}, {"SYS_tee", 77}, {"SYS_sched_getaffinity", 123}, {"SYS_set_robust_list", 99},
+    {"SYS_rseq", 293}, {"SYS_membarrier", 283}, {"SYS_perf_event_open", 241}, {"SYS_seccomp", 277}, {"SYS_capget", 90},
+    {"SYS_capset", 91}, {"SYS_personality", 92}, {"SYS_ptrace", 117}, {"SYS_process_vm_readv", 270},
+    {"SYS_process_vm_writev", 271}, {"SYS_pidfd_getfd", 438}, {"SYS_faccessat2", 439}, {"SYS_execveat", 281},
+    {"SYS_userfaultfd", 282}, {"SYS_bpf", 280}, {"SYS_inotify_init1", 26}, {"SYS_signalfd4", 74},
+    {"SYS_timerfd_create", 85}, {"SYS_mbind", 235}, {"SYS_get_mempolicy", 236}, {"SYS_set_mempolicy", 237},
+    {"SYS_move_pages", 239}, {"SYS_mincore", 232}, {"SYS_msync", 227}, {"SYS_mlock2", 284}, {"SYS_futex_waitv", 449},
+    {"__NR_clone3", 435}, {"__NR_dup3", 24}, {"__NR_copy_file_range", 285}, {"__NR_renameat2", 276},
+    {"__NR_splice", 76}, {"__NR_vmsplice", 75}, {"__NR_tee", 77}, {"__NR_set_robust_list", 99}, {"__NR_rseq", 293},
+    {"__NR_membarrier", 283}, {"__NR_perf_event_open", 241}, {"__NR_seccomp", 277}, {"__NR_capget", 90},
+    {"__NR_capset", 91}, {"__NR_personality", 92}, {"__NR_ptrace", 117}, {"__NR_process_vm_readv", 270},
+    {"__NR_process_vm_writev", 271}, {"__NR_pidfd_getfd", 438}, {"__NR_faccessat2", 439}, {"__NR_execveat", 281},
+    {"__NR_userfaultfd", 282}, {"__NR_bpf", 280}, {"__NR_inotify_init1", 26}, {"__NR_signalfd4", 74},
+    {"__NR_timerfd_create", 85}, {"__NR_mbind", 235}, {"__NR_get_mempolicy", 236}, {"__NR_set_mempolicy", 237},
+    {"__NR_move_pages", 239}, {"__NR_mincore", 232}, {"__NR_msync", 227}, {"__NR_mlock2", 284},
+    {"__NR_futex_waitv", 449}, {"__NR_read", 63}, {"__NR_write", 64}, {"__NR_close", 57}, {"__NR_fstat", 80},
+    {"__NR_lseek", 62}, {"__NR_mmap", 222}, {"__NR_mprotect", 226}, {"__NR_munmap", 215}, {"__NR_brk", 214},
+    {"__NR_rt_sigaction", 134}, {"__NR_rt_sigprocmask", 135}, {"__NR_ioctl", 29}, {"__NR_pread64", 67},
+    {"__NR_pwrite64", 68}, {"__NR_readv", 65}, {"__NR_writev", 66}, {"__NR_sched_yield", 124}, {"__NR_mremap", 216},
+    {"__NR_madvise", 233}, {"__NR_dup", 23}, {"__NR_nanosleep", 101}, {"__NR_getpid", 172}, {"__NR_sendfile", 71},
+    {"__NR_socket", 198}, {"__NR_connect", 203}, {"__NR_accept", 202}, {"__NR_sendto", 206}, {"__NR_recvfrom", 207},
+    {"__NR_sendmsg", 211}, {"__NR_recvmsg", 212}, {"__NR_shutdown", 210}, {"__NR_bind", 200}, {"__NR_listen", 201},
+    {"__NR_getsockname", 204}, {"__NR_getpeername", 205}, {"__NR_socketpair", 199}, {"__NR_setsockopt", 208},
+    {"__NR_getsockopt", 209}, {"__NR_execve", 221}, {"__NR_exit", 93}, {"__NR_wait4", 260}, {"__NR_kill", 129},
+    {"__NR_uname", 160}, {"__NR_fcntl", 25}, {"__NR_flock", 32}, {"__NR_fsync", 82}, {"__NR_fdatasync", 83},
+    {"__NR_truncate", 45}, {"__NR_ftruncate", 46}, {"__NR_getcwd", 17}, {"__NR_chdir", 49}, {"__NR_gettimeofday", 169},
+    {"__NR_getrlimit", 163}, {"__NR_getuid", 174}, {"__NR_getgid", 176}, {"__NR_geteuid", 175}, {"__NR_getppid", 173},
+    {"__NR_getdents64", 61}, {"__NR_clock_gettime", 113}, {"__NR_clock_nanosleep", 115}, {"__NR_exit_group", 94},
+    {"__NR_epoll_ctl", 21}, {"__NR_tgkill", 131}, {"__NR_openat", 56}, {"__NR_newfstatat", 79},
+    {"__NR_epoll_pwait", 22}, {"__NR_accept4", 242}, {"__NR_eventfd2", 19}, {"__NR_epoll_create1", 20},
+    {"__NR_pipe2", 59}, {"__NR_prlimit64", 261}, {"__NR_memfd_create", 279}, {"__NR_statx", 291},
+    {"__NR_io_uring_setup", 425}, {"__NR_io_uring_enter", 426}, {"__NR_io_uring_register", 427},
+    {"__NR_close_range", 436}, {"__NR_ioprio_set", 30}, {"__NR_ioprio_get", 31}, {"__NR_epoll_pwait2", 441},
+    {"__NR_pidfd_open", 434},
+#if defined(FTL_ARCH_RISCV64)
+    {"MINSIGSTKSZ", 2048}, {"SIGSTKSZ", 8192}};
+#elif defined(FTL_OS_MACOS)
     {"MINSIGSTKSZ", 32768}, {"SIGSTKSZ", 131072}};
 #else
     {"MINSIGSTKSZ", 5120}, {"SIGSTKSZ", 16384}};
@@ -316,10 +396,12 @@ static bool linux_header(StringView n) {
 static bool apple_header(StringView n) {
     static const StringView names =
         " TargetConditionals.h Availability.h AvailabilityMacros.h AvailabilityVersions.h mach-o/dyld.h xlocale.h"
+        " CoreFoundation/CFTimeZone.h CoreFoundation/CFString.h CoreFoundation/CFBase.h"
+        " mach/thread_policy.h mach/thread_act.h"
         " mach/mach_time.h mach/mach.h mach/mach_init.h mach/task.h mach/vm_map.h mach/vm_statistics.h"
         " mach/semaphore.h mach/mach_error.h malloc/malloc.h os/lock.h machine/endian.h sys/event.h sys/sysctl.h"
         " libkern/OSByteOrder.h libkern/OSCacheControl.h crt_externs.h libproc.h CommonCrypto/CommonRandom.h"
-        " CommonCrypto/CommonCryptoError.h ";
+        " CommonCrypto/CommonCryptoError.h pthread/qos.h sys/qos.h ";
     return listed_word(names, n);
 }
 #endif
@@ -375,6 +457,8 @@ static bool atomic_builtin_name(StringView n) {
 }
 
 bool builtin_header(StringView name, bool cxx, bool angled) {
+    if constexpr (arch_info.arch == Arch::A64)
+        if (name == "arm_neon.h") return true;
     if (name.find_first_of("./") == StringView::npos)
         return cxx
             && (cxx_standard_header(name) || name == "codecvt" || name == "strstream" || name == "text_encoding"
@@ -431,6 +515,7 @@ const HeaderInt* find_header_int(StringView name) {
         {"REG_NOTEOL", 2}, {"REG_STARTEND", 4}, {"REG_NOMATCH", 1}, {"REG_BADPAT", 2}, {"REG_ECOLLATE", 3},
         {"REG_ECTYPE", 4}, {"REG_EESCAPE", 5}, {"REG_ESUBREG", 6}, {"REG_EBRACK", 7}, {"REG_EPAREN", 8},
         {"REG_EBRACE", 9}, {"REG_BADBR", 10}, {"REG_ERANGE", 11}, {"REG_ESPACE", 12}, {"REG_BADRPT", 13},
+        {"REG_ESIZE", 15},
         {"NL_SETD", 1}, {"NL_CAT_LOCALE", 1},
         {"SSIZE_MAX", 0x7fffffffffffffffLL, 'l'}, {"IOV_MAX", 1024}, {"MAXPATHLEN", 4096}, {"LOG_EMERG", 0},
         {"LOG_ALERT", 1}, {"LOG_CRIT", 2}, {"LOG_ERR", 3}, {"LOG_WARNING", 4}, {"LOG_NOTICE", 5}, {"LOG_INFO", 6},
@@ -631,7 +716,7 @@ const HeaderInt* find_header_int(StringView name) {
         {"INADDR_BROADCAST", 0xffffffffu, 'u'}, {"INADDR_NONE", 0xffffffffu, 'u'}, {"POLLNVAL", 32},
         {"POSIX_SPAWN_RESETIDS", 1}, {"POSIX_SPAWN_SETPGROUP", 2}, {"POSIX_SPAWN_SETSIGDEF", 4},
         {"POSIX_SPAWN_SETSIGMASK", 8}, {"POSIX_SPAWN_SETSID", 128}, {"RUSAGE_SELF", 0}, {"_SC_ARG_MAX", 0},
-        {"_SC_CLK_TCK", 2}, {"_SC_OPEN_MAX", 4}, {"_SC_PAGESIZE", 30}, {"_SC_PAGE_SIZE", 30},
+        {"_SC_CLK_TCK", 2}, {"_SC_OPEN_MAX", 4}, {"_SC_THREAD_STACK_MIN", 75}, {"_SC_PAGESIZE", 30}, {"_SC_PAGE_SIZE", 30},
         {"_SC_NPROCESSORS_CONF", 83}, {"_SC_NPROCESSORS_ONLN", 84}, {"_SC_PHYS_PAGES", 85}, {"_SC_AVPHYS_PAGES", 86},
         {"_SC_MINSIGSTKSZ", 249}, {"_SC_SIGSTKSZ", 250},
         {"RUSAGE_CHILDREN", -1}, {"F_SETOWN", 8}, {"F_GETOWN", 9}, {"FIOASYNC", 0x5452}, {"SCM_RIGHTS", 1},
@@ -645,6 +730,15 @@ const HeaderInt* find_header_int(StringView name) {
         {"F_ADD_SEALS", 1033}, {"F_GET_SEALS", 1034}, {"F_SEAL_SEAL", 1}, {"F_SEAL_SHRINK", 2}, {"F_SEAL_GROW", 4},
         {"F_SEAL_WRITE", 8}, {"AT_SYMLINK_FOLLOW", 0x400}, {"AT_NO_AUTOMOUNT", 0x800}, {"AT_EMPTY_PATH", 0x1000},
         {"F_SEAL_FUTURE_WRITE", 0x10}, {"F_SEAL_EXEC", 0x20}, {"AT_RECURSIVE", 0x8000},
+        {"AT_STATX_SYNC_TYPE", 0x6000}, {"AT_STATX_SYNC_AS_STAT", 0}, {"AT_STATX_FORCE_SYNC", 0x2000},
+        {"AT_STATX_DONT_SYNC", 0x4000}, {"STATX_TYPE", 1, 'u'}, {"STATX_MODE", 2, 'u'}, {"STATX_NLINK", 4, 'u'},
+        {"STATX_UID", 8, 'u'}, {"STATX_GID", 0x10, 'u'}, {"STATX_ATIME", 0x20, 'u'}, {"STATX_MTIME", 0x40, 'u'},
+        {"STATX_CTIME", 0x80, 'u'}, {"STATX_INO", 0x100, 'u'}, {"STATX_SIZE", 0x200, 'u'}, {"STATX_BLOCKS", 0x400, 'u'},
+        {"STATX_BASIC_STATS", 0x7ff, 'u'}, {"STATX_BTIME", 0x800, 'u'}, {"STATX_ALL", 0xfff, 'u'}, {"STATX_MNT_ID", 0x1000, 'u'},
+        {"STATX_DIOALIGN", 0x2000, 'u'}, {"STATX_ATTR_COMPRESSED", 4}, {"STATX_ATTR_IMMUTABLE", 0x10},
+        {"STATX_ATTR_APPEND", 0x20}, {"STATX_ATTR_NODUMP", 0x40}, {"STATX_ATTR_ENCRYPTED", 0x800},
+        {"STATX_ATTR_AUTOMOUNT", 0x1000}, {"STATX_ATTR_MOUNT_ROOT", 0x2000}, {"STATX_ATTR_VERITY", 0x100000},
+        {"STATX_ATTR_DAX", 0x200000},
         {"DN_ACCESS", 1}, {"DN_MODIFY", 2}, {"DN_CREATE", 4}, {"DN_DELETE", 8}, {"DN_RENAME", 0x10}, {"DN_ATTRIB", 0x20},
         {"DN_MULTISHOT", 0x80000000LL, 'u'}, {"F_SETSIG", 10}, {"F_GETSIG", 11}, {"F_SETOWN_EX", 15}, {"F_GETOWN_EX", 16},
         {"SYS_landlock_create_ruleset", 444}, {"SYS_landlock_add_rule", 445}, {"SYS_landlock_restrict_self", 446},
@@ -739,7 +833,16 @@ const HeaderInt* find_header_int(StringView name) {
         {"PERF_FLAG_FD_CLOEXEC", 8, 'L'}, {"PERF_ATTR_SIZE_VER0", 64}, {"PERF_ATTR_SIZE_VER1", 72},
         {"PERF_ATTR_SIZE_VER2", 80}, {"PERF_ATTR_SIZE_VER3", 96}, {"PERF_ATTR_SIZE_VER4", 104},
         {"PERF_ATTR_SIZE_VER5", 112}, {"PERF_ATTR_SIZE_VER6", 120}, {"PERF_ATTR_SIZE_VER7", 128},
-        {"PERF_ATTR_SIZE_VER8", 136}};
+        {"PERF_ATTR_SIZE_VER8", 136},
+        {"PR_SET_SECCOMP", 22}, {"PR_GET_SECCOMP", 21}, {"PR_CAPBSET_READ", 23}, {"PR_CAPBSET_DROP", 24}, {"P_ALL", 0},
+        {"P_PID", 1}, {"P_PGID", 2}, {"P_PIDFD", 3}, {"CLONE_FS", 0x200}, {"CLONE_FILES", 0x400},
+        {"CLONE_SIGHAND", 0x800}, {"CLONE_PTRACE", 0x2000}, {"CLONE_PARENT", 0x8000}, {"CLONE_THREAD", 0x10000},
+        {"CLONE_NEWNS", 0x20000}, {"CLONE_SYSVSEM", 0x40000}, {"CLONE_SETTLS", 0x80000},
+        {"CLONE_PARENT_SETTID", 0x100000}, {"CLONE_CHILD_CLEARTID", 0x200000}, {"CLONE_UNTRACED", 0x800000},
+        {"CLONE_CHILD_SETTID", 0x1000000}, {"CLONE_NEWCGROUP", 0x2000000}, {"CLONE_NEWUTS", 0x4000000},
+        {"CLONE_NEWIPC", 0x8000000}, {"CLONE_NEWUSER", 0x10000000}, {"CLONE_NEWPID", 0x20000000},
+        {"CLONE_NEWNET", 0x40000000}, {"_SC_HOST_NAME_MAX", 180}, {"_POSIX_PIPE_BUF", 0x200}, {"RENAME_NOREPLACE", 1},
+        {"RENAME_EXCHANGE", 2}, {"RENAME_WHITEOUT", 4}};
     if (name.empty()
         || !(name[0] == '_' || (name[0] >= 'A' && name[0] <= 'Z') || name[0] == 'm' || name[0] == 't' || name[0] == 'p'
              || name[0] == 'e' || name[0] == 'l'))
@@ -827,6 +930,14 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
            "htole32(x) ((unsigned int)(x))\nle32toh(x) ((unsigned int)(x))\nhtobe64(x) __builtin_bswap64(x)\n"
            "be64toh(x) __builtin_bswap64(x)\nhtole64(x) ((unsigned long)(x))\nle64toh(x) ((unsigned long)(x))\n");
     if (included("link.h")) fn("ElfW(t) Elf64_##t\n");
+    if (included("elf.h") || included("link.h"))
+        fn("ELF32_ST_BIND(i) (((unsigned char)(i)) >> 4)\nELF32_ST_TYPE(i) ((i) & 0xf)\n"
+           "ELF32_ST_INFO(b, t) (((b) << 4) + ((t) & 0xf))\nELF32_ST_VISIBILITY(o) ((o) & 3)\n"
+           "ELF64_ST_BIND(i) (((unsigned char)(i)) >> 4)\nELF64_ST_TYPE(i) ((i) & 0xf)\n"
+           "ELF64_ST_INFO(b, t) (((b) << 4) + ((t) & 0xf))\nELF64_ST_VISIBILITY(o) ((o) & 3)\n"
+           "ELF32_R_SYM(i) ((i) >> 8)\nELF32_R_TYPE(i) ((i) & 0xff)\nELF32_R_INFO(s, t) (((s) << 8) + ((t) & 0xff))\n"
+           "ELF64_R_SYM(i) ((i) >> 32)\nELF64_R_TYPE(i) ((i) & 0xffffffff)\n"
+           "ELF64_R_INFO(s, t) ((((unsigned long)(s)) << 32) + (t))\n");
     if (included("unistd.h")) {
         intm("_POSIX_TIMERS", 200809);
         text("_POSIX_VERSION 200809L\n_POSIX_THREADS 200809L\n_POSIX_MONOTONIC_CLOCK 0\n_XOPEN_VERSION 700\n");
@@ -933,11 +1044,14 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
     if (included("fcntl.h"))
         text("F_RDADVISE 44\nF_RDAHEAD 45\nF_NOCACHE 48\nF_GETPATH 50\nF_FULLFSYNC 51\n");
     if (included("mach/mach.h") || included("mach/mach_init.h") || included("mach/task.h") || included("mach/vm_map.h")
-        || included("mach/semaphore.h") || included("mach/mach_error.h") || included("mach/vm_statistics.h"))
+        || included("mach/semaphore.h") || included("mach/mach_error.h") || included("mach/vm_statistics.h")
+        || included("mach/thread_act.h") || included("mach/thread_policy.h"))
         text("KERN_SUCCESS 0\nKERN_INVALID_ARGUMENT 4\nKERN_FAILURE 5\nKERN_ABORTED 14\nKERN_OPERATION_TIMED_OUT 49\n"
              "SYNC_POLICY_FIFO 0\nMACH_PORT_NULL 0\nTASK_NULL 0\nMACH_TASK_BASIC_INFO 20\nMACH_TASK_BASIC_INFO_COUNT 12\n"
              "TASK_BASIC_INFO 18\nTASK_BASIC_INFO_64 18\nTASK_BASIC_INFO_COUNT 10\n"),
             fn("VM_MAKE_TAG(tag) ((tag) << 24)\n");
+    if (included("mach/thread_policy.h") || included("mach/thread_act.h") || included("mach/mach.h"))
+        text("THREAD_AFFINITY_POLICY 4\nTHREAD_AFFINITY_POLICY_COUNT 1\n");
     if (included("sys/sysctl.h"))
         text("CTL_KERN 1\nCTL_HW 6\nKERN_OSRELEASE 2\nKERN_PROC 14\nKERN_PROC_PID 1\nP_TRACED 0x800\nHW_NCPU 3\n"
              "HW_PAGESIZE 7\nHW_MEMSIZE 24\nHW_AVAILCPU 25\n");
@@ -949,8 +1063,8 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
     if (included("sys/mount.h") || included("sys/param.h")) text("MNT_RDONLY 0x1\nMNT_LOCAL 0x1000\n");
     if (included("sys/ioctl.h"))
         fn("_IOWR(g, n, t) (0xc0000000ul | (sizeof(t) & 0x1fff) << 16 | (g) << 8 | (n))\n");
-    if (included("pthread.h"))
-        text("QOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
+    if (included("pthread.h") || included("pthread/qos.h") || included("sys/qos.h"))
+        text("QOS_CLASS_UNSPECIFIED 0x00\nQOS_CLASS_USER_INTERACTIVE 0x21\nQOS_CLASS_USER_INITIATED 0x19\nQOS_CLASS_DEFAULT 0x15\n"
              "QOS_CLASS_UTILITY 0x11\nQOS_CLASS_BACKGROUND 0x09\n");
     if (included("os/lock.h")) text("OS_UNFAIR_LOCK_INIT ((os_unfair_lock){0})\n");
     if (included("sys/event.h"))
@@ -978,6 +1092,17 @@ static void header_gated_macros(I&& included, T&& text, F&& fn, N&& intm) {
         intm("optional_argument", 2);
     }
 }
+}
+bool header_gates_macros(StringView name) {
+    static const StringSet headers = [] {
+        StringSet s;
+        header_gated_macros([&](const char* h) { return s.insert(h), false; }, [](const char*) {}, [](StringView) {},
+                            [](const char*, i64) {});
+        return s;
+    }();
+    return headers.contains(String(name));
+}
+namespace {
 bool pp_header_gated_name(StringView n) {
     static const StringSet names = [] {
         StringSet s;
@@ -1213,8 +1338,8 @@ struct Preprocessor {
     usize i = 0;
     u32 sym_va_args, sym_line, sym_file, sym_defined;
     enum { BCounter, BDate, BTime, BAssert, BHasCAttr, BHasCppAttr, BPragma, BHasAttr, BBaseFile, BIncludeLevel,
-           BHasBuiltin };
-    u32 builtin_syms[BHasBuiltin + 1];
+           BHasBuiltin, BHasFeature, BHasExtension };
+    u32 builtin_syms[BHasExtension + 1];
     static i64 include_level(u32 at) {
         const Vec<LineMapEntry>* map = lex_options.line_map;
         const char* df = diag_file();
@@ -1313,10 +1438,11 @@ struct Preprocessor {
             }
         }
         kw_macros = macros.contains(kw_marker);
-        for (usize k = 0; k <= BHasBuiltin; ++k) {
+        for (usize k = 0; k <= BHasExtension; ++k) {
             static const char* const names[] = {"__COUNTER__", "__DATE__", "__TIME__", "assert", "__has_c_attribute",
                                                 "__has_cpp_attribute", "_Pragma", "__has_attribute", "__BASE_FILE__",
-                                                "__INCLUDE_LEVEL__", "__has_builtin"};
+                                                "__INCLUDE_LEVEL__", "__has_builtin", "__has_feature",
+                                                "__has_extension"};
             builtin_syms[k] = interner().intern(names[k]);
         }
         if (in.size() > macros.size()) {
@@ -1332,7 +1458,7 @@ struct Preprocessor {
             auto t = std::static_pointer_cast<MacroTable>(std::move(l.predefined_macros));
             l.predefined_macros = nullptr;
             if (t->predefined == 1 + (lex_options.cxx ? 1 : 0) + (lex_options.strict_std ? 2 : 0)
-                && !lex_options.cxx26 && !lex_options.contracts) {
+                && !lex_options.cxx26 && !lex_options.contracts && !lex_options.no_char8) {
                 usize n = l.strings.size();
                 l.strings.reserve(n + (t->str_to - t->str_from));
                 for (u32 k = t->str_from; k < t->str_to; ++k) l.strings.push_back(l.strings[k]);
@@ -1412,7 +1538,8 @@ struct Preprocessor {
                 "__STDC_VERSION__", "__STDC_HOSTED__", "__cplusplus", "__FILE__", "__BASE_FILE__", "__COUNTER__",
                 "__DATE__", "__TIME__", arch_int_macro, os_int_macro, "INT8_C", "INT16_C", "INT32_C", "INT64_C",
                 "INTMAX_C", "UINT8_C", "UINT16_C", "UINT32_C", "UINT64_C", "UINTMAX_C", "__FTL_STRICT_STD",
-                "FLT_EVAL_METHOD",
+                "FLT_EVAL_METHOD", "BOOST_STDLIB_CONFIG", "_GLIBCXX_BEGIN_NAMESPACE_VERSION",
+                "_GLIBCXX_END_NAMESPACE_VERSION", "_GLIBCXX_VISIBILITY",
                 "__ORDER_LITTLE_ENDIAN__", "__ORDER_BIG_ENDIAN__", "__ORDER_PDP_ENDIAN__", "__BYTE_ORDER__",
                 "__CHAR_BIT__", "__LP64__", "_LP64", "__SIZEOF_SHORT__", "__SIZEOF_INT__", "__SIZEOF_LONG__",
                 "__SIZEOF_LONG_LONG__", "__SIZEOF_POINTER__", "__SIZEOF_SIZE_T__", "__SIZEOF_FLOAT__",
@@ -1566,6 +1693,13 @@ struct Preprocessor {
         if (lex_options.cxx) define_inttypes_macros();
         for (const char* n : {"__extension__", "_Noreturn"}) macros[interner().intern(n)] = Macro{};
         if (lex_options.cxx) text_macros("__decltype decltype\n");
+        if (lex_options.cxx) {
+            // Boost learns through its own hook that the library is laid out as libstdc++ is (its Boost.Move declares
+            // names in std through these macros). __GLIBCXX__ stays undefined: code that tests it reaches into internals.
+            text_macros("BOOST_STDLIB_CONFIG \"boost/config/stdlib/libstdcpp3.hpp\"\n"
+                        "_GLIBCXX_BEGIN_NAMESPACE_VERSION \n_GLIBCXX_END_NAMESPACE_VERSION \n");
+            fn_macros("_GLIBCXX_VISIBILITY(__v) \n");
+        }
         if (lex_options.cxx) text_macros(alt_token_macros);
         text_macros("__restrict __ftl_restrict\n__restrict__ __ftl_restrict\n");
         if (!lex_options.cxx) text_macros("restrict __ftl_restrict\n");
@@ -1631,7 +1765,9 @@ struct Preprocessor {
                 int_macro(n, v, true);
             int_macro("__cpp_lib_ranges", 201911, true);
             int_macro("__cpp_exceptions", 199711, true);
-            for (auto& [n, v] : cxx_feature_macros) int_macro(n, v, true);
+            for (auto& [n, v] : cxx_feature_macros)
+                if (!(lex_options.no_char8 && (StringView(n) == "__cpp_char8_t" || StringView(n) == "__cpp_lib_char8_t")))
+                    int_macro(n, v, true);
             if (lex_options.contracts) int_macro("__cpp_contracts", 202502, true);
             if (lex_options.contracts && lex_options.cxx26) {
                 int_macro("__cpp_lib_contracts", 202502, true);
@@ -1689,6 +1825,15 @@ struct Preprocessor {
         return x87_long_double ? 1 : 2;
     }
     void predefine_flags() {
+        // Apply command-line feature switches to fresh and prebuilt macro tables alike.
+        if (lex_options.cxx && !lex_options.exceptions) {
+            macros.erase(interner().intern("__EXCEPTIONS"));
+            macros.erase(interner().intern("__cpp_exceptions"));
+        }
+        if (lex_options.cxx && !lex_options.rtti) {
+            macros.erase(interner().intern("__GXX_RTTI"));
+            macros.erase(interner().intern("__cpp_rtti"));
+        }
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));
@@ -1705,6 +1850,10 @@ struct Preprocessor {
         if (!lex_options.optimize) int_macro("__NO_INLINE__", 1);
         if (macros.ldbl != ldbl_kind()) text_macros(x87_long_double ? gnu_ldbl_x87 : gnu_ldbl_double());
         auto included = [&](const char* h) { return std::ranges::contains(lx.includes, h); };
+#if defined(FTL_OS_MACOS) && defined(FTL_ARCH_A64)
+        if (included("ucontext.h") || included("sys/ucontext.h") || included("signal.h") || included("csignal"))
+            fn_macros("__darwin_arm_thread_state64_get_pc(s)((s).__pc)\n");
+#endif
         if (!lex_options.cxx && included("iso646.h")) text_macros(alt_token_macros);
         if (lex_options.cxx && (included("stdbool.h") || included("cstdbool")))
             int_macro("__bool_true_false_are_defined", 1);
@@ -1745,8 +1894,38 @@ struct Preprocessor {
                     "atomic_int_fast64_t _Atomic long\natomic_uint_fast64_t _Atomic unsigned long\n"
                     "atomic_uint_fast32_t _Atomic unsigned long\n");
         }
+        header_macros_per_unit = lex_options.files && !lex_options.files->units.empty();
+        if (header_macros_per_unit) return;
         header_gated_macros(included, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
                             [&](const char* n, i64 v) { int_macro(n, v); });
+    }
+    void define_header_macros(StringView header) {
+        if (share && (header == "iomanip" || header == "filesystem" || header == "bits/stdc++.h"))
+            open_reads.empty() ? void(unit_quoted = true) : reads_quoted.push_back(open_reads.back().n);
+        Vec<u32> syms;
+        auto names = [&](StringView t, StringView stop) {
+            for (usize at = 0; at < t.size();) {
+                usize e = min(t.find('\n', at), t.size());
+                StringView ln = t.substr(at, e - at);
+                syms.push_back(interner().intern(ln.substr(0, min(ln.find_first_of(stop), ln.size()))));
+                at = e + 1;
+            }
+        };
+        auto same = [&](const char* h) { return header == h; };
+        header_gated_macros(same, [&](const char* t) { names(t, " "); }, [&](StringView t) { names(t, "("); },
+                            [&](const char* m, i64) { syms.push_back(interner().intern(m)); });
+        if (syms.empty()) return;
+        for (u32 s : syms) {
+            if (share) note_define(s);
+            unit_change(s);
+        }
+        header_gated_macros(same, [&](const char* t) { text_macros(t); }, [&](StringView t) { fn_macros(t); },
+                            [&](const char* n, i64 v) { int_macro(n, v); });
+        for (u32 s : syms) {
+            if (share) macros[s].serial = ++macro_serial;
+            note_macro(s);
+            log_change(s);
+        }
     }
 
     bool at_line_end() const { return in[i].kind == Tok::Eof || in[i].line_start; }
@@ -2202,6 +2381,7 @@ struct Preprocessor {
         } else if (q == "__has_builtin") {
             static const char* const lacks[] = {"__builtin_shufflevector", "__builtin_convertvector",
                 "__builtin_nondeterministic_value", "__builtin_is_implicit_lifetime", "__builtin_debugtrap",
+                "__builtin_nontemporal_load", "__builtin_nontemporal_store",
                 "__builtin_readcyclecounter", "__builtin_counted_by_ref", "__builtin_preserve_access_index",
                 "__builtin_allow_runtime_check", "__builtin_align_up", "__builtin_align_down", "__builtin_is_aligned",
                 "__builtin_is_cpp_trivially_relocatable", "__builtin_is_replaceable", "__builtin_is_within_lifetime",
@@ -2209,6 +2389,7 @@ struct Preprocessor {
                 "__builtin_common_type", "__builtin_get_vtable_pointer", "__builtin_verbose_trap",
                 "__builtin_operator_new", "__builtin_operator_delete", "__builtin_char_memchr",
                 "__builtin_assume_separate_storage", "__builtin_vectorelements", "__builtin_dump_struct",
+                "__builtin_isnormalf", "__builtin_isnormall",
                 "__builtin_invoke", "__builtin_flt_rounds", "__builtin_set_flt_rounds", "__builtin_function_start"};
             static const char* const lacks_prefix[] = {"__builtin_elementwise_", "__builtin_reduce_",
                 "__builtin_masked_", "__builtin_matrix_", "__builtin_bitreverse", "__builtin_arm_",
@@ -2219,6 +2400,7 @@ struct Preprocessor {
             auto fp_class_form = [](StringView a) {
                 StringView m = a.substr(10);
                 if (m == "finite") return true;
+                if (m == "isnanf" || m == "isnanl" || m == "isinff" || m == "isinfl") return false;
                 if (m.size() < 2 || (m.back() != 'f' && m.back() != 'l')) return false;
                 m.remove_suffix(1);
                 for (const char* c : {"isnan", "isinf", "isfinite", "finite", "isnormal", "signbit", "fpclassify",
@@ -2247,6 +2429,10 @@ struct Preprocessor {
                 "cxx_variable_templates", "cxx_variadic_templates", "cxx_aggregate_nsdmi"};
             static const char* const c_features[] = {"c_alignas", "c_alignof", "c_atomic", "c_generic_selections",
                 "c_static_assert", "c_thread_local"};
+            // (by the macros: in a link, each file has its own -fno-exceptions and -fno-rtti)
+            if ((arg == "cxx_exceptions" && !macros.contains(interner().intern("__cpp_exceptions")))
+                || (arg == "cxx_rtti" && !macros.contains(interner().intern("__cpp_rtti"))))
+                return false;
             r = lex_options.cxx ? std::ranges::contains(cxx_features, StringView(arg))
                                 : std::ranges::contains(c_features, StringView(arg));
         } else if (q == "__has_attribute") {
@@ -2762,7 +2948,8 @@ struct Preprocessor {
             ++i;
             Macro m;
             bool kw_param = false;
-            if (in[i].kind == Tok::LParen && in[i].col == name_col + spelled_size(in[i - 1]) && !at_line_end()) {
+            if (in[i].kind == Tok::LParen && in[i].line == in[i - 1].line && in[i].col == name_col + spelled_size(in[i - 1])
+                && !at_line_end()) {
                 m.function_like = true;
                 ++i;
                 auto missing = [&] { fatal(in[at_line_end() ? i - 1 : i].loc(), "missing ')' in macro parameter list"); };
@@ -3600,7 +3787,8 @@ struct Preprocessor {
             return pragma_push_pop(seq, k);
         }
         if ((t.sym == builtin_syms[BHasCAttr] || t.sym == builtin_syms[BHasCppAttr] || t.sym == builtin_syms[BHasAttr]
-             || t.sym == builtin_syms[BHasBuiltin])
+             || t.sym == builtin_syms[BHasBuiltin] || t.sym == builtin_syms[BHasFeature]
+             || t.sym == builtin_syms[BHasExtension])
             && t.kind == Tok::Ident && k + 3 < seq.size()
             && seq[k + 1].kind == Tok::LParen && (seq[k + 2].kind == Tok::Ident || is_keyword(seq[k + 2].kind))) {
             String arg(interner().name(name_sym(seq[k + 2])));
@@ -3610,7 +3798,8 @@ struct Preprocessor {
             if (seq[e].kind == Tok::RParen) {
                 Token v = t;
                 v.kind = Tok::IntLit;
-                v.suffix = SufLong;
+                v.suffix = 0;
+                v.spelling = 0;
                 v.ival = query_value(interner().name(t.sym), arg, false);
                 dst->push_back(v);
                 k = e;
@@ -3662,7 +3851,8 @@ struct Preprocessor {
                     now = static_cast<std::time_t>(v);
                 } else {
                     Track::uncacheable("__DATE__ / __TIME__");
-                    now = std::time(nullptr);
+                    bool kept = program_files && unit_at < lex_options.kept_units;
+                    now = kept ? static_cast<std::time_t>(lex_options.kept_time) : std::time(nullptr);
                 }
                 char buf[32];
                 std::strftime(buf, sizeof buf, t.sym == builtin_syms[BDate] ? "%b %e %Y" : "%H:%M:%S",
@@ -4261,6 +4451,11 @@ struct Preprocessor {
             skip_line();
             return include_named(loc, name, angle, next);
         }
+        if (f == ProgramFiles::Builtin) {
+            String name = lx.strings[in[i++].str].substr(1);
+            skip_line();
+            return define_header_macros(name);
+        }
         skip_line();
         include_file(loc, f);
     }
@@ -4268,6 +4463,7 @@ struct Preprocessor {
         end_trial();
         i32 f = program_files->late(program_files->resolver, cur_file, name, angle, next);
         if (f != ProgramFiles::Builtin) return include_file(loc, f);
+        if (!program_files->units.empty()) define_header_macros(name);
         Vec<Token>& v = late_builtin.emplace_back();
         ProgramFiles* was = exchange(lex_options.files, nullptr);
         String text = "#include <" + name + ">\n";
@@ -4738,6 +4934,7 @@ struct Preprocessor {
         u32 sym;
         u32 via;
         String value;
+        u32 own = 0;   // a read inside this one that gives the macro itself, in a unit that does not have its file yet
     };
     struct FileRead {
         Vec<u32> ctx;
@@ -4748,9 +4945,11 @@ struct Preprocessor {
     struct IdSet {
         Vec<u64> bits;
         bool contains(u32 id) const { return id / 64 < bits.size() && (bits[id / 64] >> (id & 63) & 1); }
-        void insert(u32 id) {
+        bool insert(u32 id) {   // (whether it was not there)
             if (id / 64 >= bits.size()) bits.resize(id / 64 + 8, 0);
-            bits[id / 64] |= u64{1} << (id & 63);
+            u64 b = u64{1} << (id & 63), was = bits[id / 64];
+            bits[id / 64] |= b;
+            return !(was & b);
         }
     };
     struct UnitReads {
@@ -4766,7 +4965,7 @@ struct Preprocessor {
         void clear() { std::ranges::fill(read, 0); }
     };
     struct OpenRead {
-        UnorderedSet<u32> defined, expanded;
+        UnorderedSet<u32> defined, expanded, shared;
         IdSet included;
         Vec<Dep> deps;
         UnorderedMap<u64, Vec<String>> dep_keys;
@@ -4796,6 +4995,8 @@ struct Preprocessor {
     Vec<Vec<u32>> read_order;
     Vec<u32> walked_at;
     UnorderedSet<u32> unit_files, unit_reads_all;
+    Vec<u32> reads_quoted;   // the reads that include a header with std::quoted
+    bool unit_quoted = false;
     Vec<u8> pragma_once;
     Vec<u32> ns_open;
     u32 ns_pending = 0, ns_line = 0;
@@ -4823,7 +5024,7 @@ struct Preprocessor {
         for (const Frame& f : frames) g += guarded(f.file);
         return open_ifs.size() - min(g, open_ifs.size());
     }
-    void note_dep(u32 sym, const String& value, u32 via = 0) {
+    void note_dep(u32 sym, const String& value, u32 via = 0, u32 given = 0) {
         u32 d = sym < def_read.size() ? def_read[sym] : 0;
         if (u32 m = d & ~text_bit; m && !via && m != open_reads.back().n && value != "\x01" && value != "\x03")
             if (auto [at, fresh] = used_at.try_emplace(u64{m} << 32 | sym, 0); fresh || used_from[m][at->second].value != value)
@@ -4840,15 +5041,45 @@ struct Preprocessor {
         };
         for (usize k = open_reads.size(); k-- > 0;) {
             OpenRead& r = open_reads[k];
+            if (value == "\x07") {
+                if (r.included.contains(read_file[via])) return;
+                note_needs(r, via);
+                continue;
+            }
             u32 o = r.defined.contains(sym) ? ~0u : own(r);
             if (o == ~0u) return;
             bool cond = o && !via && !value.starts_with('\x06');
             u32 w = cond ? o : via;
+            u32 by = cond ? 0 : o ? o : given;
             Vec<String>& noted = r.dep_keys[u64{sym} << 32 | w];
             String v = sym == builtin_syms[BCounter] ? std::to_string(r.counter) : cond ? "\x06" + value : value;
-            if (std::ranges::contains(noted, v)) return;
-            noted.push_back(v), r.deps.push_back({sym, w, v});
+            String seen = by ? v + "\x05" + std::to_string(by) : v;
+            if (std::ranges::contains(noted, seen)) return;
+            noted.push_back(seen), r.deps.push_back({sym, w, v, by});
             if (!via) via = r.n;
+        }
+    }
+    static void note_needs(OpenRead& r, u32 read) {
+        Vec<String>& noted = r.dep_keys[read];
+        if (noted.empty()) noted.push_back("\x07"), r.deps.push_back({0, read, "\x07"});
+    }
+    // The unit has read `n` already, and would read it differently here, after what an open read defined: that open
+    // read is for units that have the file of `n`. The first `had` open reads include it themselves.
+    void note_present(u32 n, usize had) {
+        auto it = read_deps.find(n);
+        if (it == read_deps.end() || had >= open_reads.size()) return;
+        for (const Dep& d : it->second) {
+            if (d.value == "\x07" || d.sym == builtin_syms[BCounter] || value_holds(d, n)) continue;
+            usize k = open_reads.size();
+            u32 from = d.sym < def_read.size() ? def_read[d.sym] & ~text_bit : 0;
+            auto defines = [&](const OpenRead& r) {
+                if (r.defined.contains(d.sym)) return true;
+                u32 a = from;
+                while (a && a != r.n) a = read_parent[a];
+                return a != 0;
+            };
+            while (k > had && !defines(open_reads[k - 1])) --k;
+            for (; k > had; --k) note_needs(open_reads[k - 1], n);
         }
     }
     void note_tests(usize j, bool def_only, bool ifndef = false) {
@@ -4873,10 +5104,15 @@ struct Preprocessor {
         }
     }
     String first_value(u32 n, u32 sym) const {
+        UnorderedSet<u32> seen;
+        return first_value(n, sym, seen);
+    }
+    String first_value(u32 n, u32 sym, UnorderedSet<u32>& seen) const {
+        if (!seen.insert(n).second) return "\x04";   // (headers can include each other)
         auto it = reads.find(n);
         for (u32 k = it == reads.end() ? 0 : it->second.first; it != reads.end() && k < it->second.second; ++k)
             if (const UnitChange& c = read_log[k]; c.kind == 2) {
-                if (String v = first_value(c.read, sym); v != "\x04") return v;
+                if (String v = first_value(c.read, sym, seen); v != "\x04") return v;
             } else if (c.kind < 2 && c.sym == sym) {
                 return c.kind ? macro_value(&c.m) : "\x01";
             }
@@ -4907,14 +5143,18 @@ struct Preprocessor {
         const Macro* m = macros.find(sym);
         return m ? m->serial : 0;
     }
+    bool value_holds(const Dep& d, u32 n) const {
+        String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
+        StringView want = StringView(d.value).substr(d.value.starts_with('\x06'));
+        if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
+        return v == want || (want == "\x02" && v != "\x01");
+    }
     bool deps_hold(const Vec<Dep>& deps, u32 n) const {
         return std::ranges::all_of(deps, [&](const Dep& d) {
             bool cond = d.value.starts_with('\x06'), has = d.via && unit_read_of.of(read_file[d.via]);
-            if (cond ? !has : has && !branch_guarded(read_file[d.via])) return true;
-            String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
-            StringView want = StringView(d.value).substr(cond);
-            if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
-            return v == want || (want == "\x02" && v != "\x01");
+            if (d.value == "\x07") return has;
+            if (d.own && !unit_read_of.of(read_file[d.own])) return true;
+            return (cond ? !has : has && !branch_guarded(read_file[d.via])) || value_holds(d, n);
         });
     }
     bool has_pragma_once(u32 file) {
@@ -5063,11 +5303,12 @@ struct Preprocessor {
         }
     }
     void share_read(u32 n) {
+        bool top = cond_now() == 0;
+        if (!open_reads.empty() && !open_reads.back().shared.insert(n << 1 | u32(top)).second) return have_read(n);
         if (!open_reads.empty()) reads_inside[open_reads.back().n].push_back(n);
         have_read(n);
         if (auto d = open_reads.empty() ? read_deps.end() : read_deps.find(n); d != read_deps.end())
-            for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n);
-        bool top = cond_now() == 0;
+            for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n, e.own);
         if (!open_reads.empty() && top) read_nested[open_reads.back().n].push_back(n);
         ++share_stamp;
         for (u32 m : nested_order(n)) {
@@ -5133,11 +5374,19 @@ struct Preprocessor {
         no_new_read = false;
         for (const Frame& f : frames)
             if (program_files->id[f.file] == id) {
-                for (usize k = open_reads.size(); k-- > 0 && read_file[open_reads[k].n] != id;) open_reads[k].kept = false;
+                usize k = open_reads.size();
+                while (k-- > 0 && read_file[open_reads[k].n] != id) open_reads[k].kept = false;
+                // A header that includes the one around it: a unit that has it by way of another header has both.
+                if (k != SIZE_MAX && k + 1 < open_reads.size()) {
+                    u32 around = open_reads[k].n;
+                    reads_inside[open_reads.back().n].push_back(around);
+                    if (!replaying) read_log.push_back({read_guard_sym[around], around, 2, {}});
+                }
                 return true;
             }
         if (program_files->id[cur_file] == id) return true;
-        for (OpenRead& r : open_reads) r.included.insert(id);
+        usize before = 0;
+        for (OpenRead& r : open_reads) before += !r.included.insert(id);
         ReadGuard& rg = read_guard_of(file);
         u32 g = rg.plain ? rg.sym : 0, bg = rg.plain ? 0 : rg.sym;
         bool po = has_pragma_once(file);
@@ -5163,6 +5412,7 @@ struct Preprocessor {
         if (skip && !(g || po || bg))
             for (OpenRead& r : open_reads) r.kept = false;
         if (n) {
+            if (skip) note_present(n, before);
             reuse(n, guard);
             share_read(n);
         }
@@ -5208,7 +5458,7 @@ struct Preprocessor {
         unit_reads.insert(n);
         if (!open_reads.empty()) read_log.push_back({read_guard_sym[n], n, 3, {}});
         if (!open_reads.empty() && c == 0) read_nested[open_reads.back().n].push_back(n);
-        open_reads.push_back({{}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
+        open_reads.push_back({{}, {}, {}, {}, {}, {}, n, u32(read_log.size()), frames.size() + 1, c, include_ctx, true, next_counter});
         open_reads.back().state_from = file_state_of(file) == 1 ? ~usize{0} : dst->size();
         u32 guard = g ? g : po ? 0 : bg;
         if (guard)
@@ -5287,6 +5537,8 @@ struct Preprocessor {
             if (files.contains(read_file[r])) s.push_back(r);
         Vec<u32>& x = program_files->unit_exact_reads.emplace_back(unit_reads_all.begin(), unit_reads_all.end());
         sort(x);
+        program_files->unit_quoted.push_back(unit_quoted || any_of(reads_quoted, [&](u32 r) { return unit_reads_all.contains(r); }));
+        unit_quoted = false;
         unit_reads_all.clear(), unit_files.clear(), unit_read_of.clear(), shadows.clear(), shadowed.clear();
         open_reads.clear(), unit_reads.clear();
     }

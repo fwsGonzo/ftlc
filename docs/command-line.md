@@ -26,6 +26,30 @@ ftlc -MD -MF dep.d main.c   # make dependencies (also -MMD -MT -MP)
 An object file (`-c`) and an archive of them hold the source text, absolute paths and the `-D` definitions:
 treat them as source; only `ftlc` can link them. To share a program without its source, ship the linked executable.
 
+### Experimental ARM64 function output
+
+To get one function's machine code before executable linking, give its name and an explicit output path.
+For example, put this in `margin.cpp` without a `main` function:
+
+```cpp
+extern "C" double margin(double price, double cost) {
+    return price > 0 ? (price - cost) * 100 / price : 0;
+}
+```
+
+```sh
+ftlc -O3 --emit-function=margin margin.cpp -o margin.bin
+```
+
+The file contains just the emitted instructions, with no header, symbol table or runtime initialization.
+Use a unique, externally visible name. The compiler rejects missing or ambiguous emitted names and
+functions that still need call or data relocations after optimization. This check does not validate ABI
+compatibility, pointer use or runtime assumptions. The caller must supply the correct signature and
+alignment. This mode skips the build cache.
+
+On Apple Silicon, run `tests/emit-function.sh /path/to/ftlc` to link the bytes into a native test
+caller and check both the results and rejected inputs.
+
 ## Speed
 
 ```sh
@@ -57,6 +81,21 @@ and whether each was vectorized, or why not (`loops`), and whether it may throw,
 (`may_throw`, `allocates`, `syscall`: `null`, or the call or instruction that does). `runtime` is `true` for the
 standard library's own functions. The program is the same as without `--facts`. The file is written at the link:
 with `-c` there is nothing to write.
+
+### Relinking a large program (Linux)
+
+A link of objects parses the whole program. When parsing takes 0.4 seconds or more, a link that finds changed files
+leaves a process, `ftlc-relink`, that keeps the parsed ones. The next link of the same command in the same directory
+goes on from there, if only files changed that also changed lately.
+
+- The first link only notes what the files say; the second one, after a change, leaves the process.
+- Such links put the files that changed lately last. So objects with static storage can be constructed in another order
+  than after a first link, and the output has other bytes. It has the same bytes as a full link of the same order.
+- A changed header that other files read, other options, or the first use of a library header make it a full link.
+- The process holds as much memory as the parser did: gigabytes for a program of a thousand files. It ends after an hour
+  without a link, or within seconds when less than an eighth of the memory is available or `ftlc` is replaced.
+- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on. With `--cache`, and for programs
+  that use plugins, it is off.
 
 ## Language and target
 

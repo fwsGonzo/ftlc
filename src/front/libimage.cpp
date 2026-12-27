@@ -318,7 +318,7 @@ const Vec<String>& compiler_names() {
                 String inc = text.substr(b, e - b);
                 if (inc.starts_with("rt/")) continue;
                 if (inc.starts_with("ftlc_plugin")) continue;
-                if (inc == "arch/x64/att_asm.cpp" || inc == "arch/x64/isa.h") continue;
+                if (inc == "arch/x64/att_asm.cpp" || inc == "arch/riscv64/rv_asm.cpp" || inc == "arch/x64/isa.h") continue;
                 files.push_back("src/" + inc);
             }
             static constexpr StringView skip_begin = "//@names-reported", skip_end = "//@end";
@@ -2008,7 +2008,9 @@ bool load_library_image(
     LexResult& lx, LibraryLoad& load, bool trusted
 ) {
     if (!data || size < 16 || std::memcmp(data, magic, 8) != 0) return false;
-    if (interner().size() != 0) return false;
+    // Only the same embedded image can reuse the existing symbol IDs of a worker, or of an earlier link.
+    static const void* installed = nullptr;
+    if (interner().size() && !((repl_worker || relinking) && trusted && data == installed)) return false;
     Reader r{static_cast<const u8*>(data) + 8, static_cast<const u8*>(data) + size};
     if (r.read_u64() != source_hash()) return false;
     u32 first_ident = r.read_u32();
@@ -2154,7 +2156,10 @@ bool load_library_image(
     }
     load.strings_seen = lx.strings.size();
     auto chars = [](const u8* p) { return reinterpret_cast<const char*>(p); };
-    interner().set_base(blob, chars(starts), chars(slots), nsym, nslots);
+    if (!interner().size()) {
+        interner().set_base(blob, chars(starts), chars(slots), nsym, nslots);
+        if (trusted) installed = data;
+    }
     set_first_non_keyword_sym(first_ident);
     support_at = sup_at, support_end = r.end, support_nsym = nsym;
     return true;
@@ -2446,6 +2451,10 @@ struct Filter {
         return any;
     }
     void load_to_fixpoint() {
+        // The next link can name other functions, and has to find the same library before its files.
+        if (lex_options.kept_units)
+            for (u32 s = 0; s < f.nsym; ++s)
+                if (each_record(f, s, [](u32, u32) { return true; })) want(s);
         load_marked_records();
         for (bool more = true; more;) {
             more = false;

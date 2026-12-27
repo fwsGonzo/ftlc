@@ -447,7 +447,7 @@ long __ftl_sig_tramp(long which) { return which ? 0 : __ftl_host_entry(0); }
 __attribute__((noinline)) void __ftl_host_signal(int sig, void* info, void* uc) {
   const struct __ftl_mac_siginfo* m = (const struct __ftl_mac_siginfo*)info;
   siginfo_t s;
-  unsigned long u[592];
+  unsigned long u[22];
   static const unsigned char fpe[9] = {0, 3, 4, 5, 6, 7, 8, 1, 2};
   unsigned long* regs = *(unsigned long**)((char*)uc + 48);
   memset(&s, 0, sizeof s);
@@ -462,15 +462,15 @@ __attribute__((noinline)) void __ftl_host_signal(int sig, void* info, void* uc) 
   }
   memset(u, 0, sizeof u);
   u[5] = __ftl_mac_mask_out(*(unsigned*)((char*)uc + 4));
-  u[22] = regs[0];
-  memcpy(u + 23, regs + 2, 34 * 8);
+  // Keep the runtime signal mask, followed by Darwin's native mcontext pointer.
+  u[21] = (unsigned long)regs;
   __ftl_sig_dispatch(sig, &s, u);
-  memcpy(regs + 2, u + 23, 33 * 8);
 }
 long __FTL_NR_sigaltstack(long ss, long old, long, long, long, long) {
   struct __ftl_mac_stack s, o;
-  const stack_t* a = (const stack_t*)ss;
-  stack_t* b = (stack_t*)old;
+  struct __ftl_linux_stack { void* ss_sp; int ss_flags; unsigned long ss_size; };
+  const struct __ftl_linux_stack* a = (const struct __ftl_linux_stack*)ss;
+  struct __ftl_linux_stack* b = (struct __ftl_linux_stack*)old;
   if (a) s.sp = a->ss_sp, s.size = a->ss_size, s.flags = a->ss_flags & 2 ? 4 : 0;
   if (__darwin_sigaltstack(a ? &s : 0, &o)) return __ftl_mac_ret(-1);
   if (b) b->ss_sp = o.sp, b->ss_size = o.size, b->ss_flags = o.flags & 4 ? 2 : o.flags & 1;
@@ -832,6 +832,39 @@ int pthread_getattr_np(pthread_t t, pthread_attr_t* a) {
   a->__r[1] = (long)__darwin_pthread_get_stackaddr_np(h);
   return 0;
 }
+// Map the runtime thread handle to its actual Darwin thread before applying a scheduling hint.
+unsigned pthread_mach_thread_np(pthread_t t) {
+  long h = __ftl_mac_pthread(__ftl_thread_tid(t));
+  return h ? __darwin_pthread_mach_thread_np(h) : 0;
+}
+int thread_policy_set(unsigned t, unsigned which, int* p, unsigned n) {
+  return __darwin_thread_policy_set(t, which, p, n);
+}
+int backtrace(void** buf, int n) { return __darwin_backtrace(buf, n); }
+// A caller frees the symbol list with this runtime's allocator. Copy the system-owned strings first.
+char** backtrace_symbols(void* const* buf, int n) {
+  if (n <= 0 || !buf) return 0;
+  char** sys = __darwin_backtrace_symbols(buf, n);
+  if (!sys) return 0;
+  unsigned long size = (unsigned long)n * sizeof(char*);
+  for (int i = 0; i < n; ++i) {
+    unsigned long len = strlen(sys[i]) + 1;
+    if (len > ~0UL - size) { __darwin_free(sys); return 0; }
+    size += len;
+  }
+  char** result = (char**)malloc(size);
+  if (result) {
+    char* next = (char*)(result + n);
+    for (int i = 0; i < n; ++i) {
+      unsigned long len = strlen(sys[i]) + 1;
+      result[i] = next;
+      memcpy(next, sys[i], len);
+      next += len;
+    }
+  }
+  __darwin_free(sys);
+  return result;
+}
 int pthread_setname_np(const char* name) { return (int)__ftl_mac_errno(__darwin_pthread_setname_np(name)); }
 int pthread_getname_np(pthread_t t, char* buf, unsigned long n) { return (int)__ftl_mac_errno(__darwin_pthread_getname_np(__ftl_mac_pthread(__ftl_thread_tid(t)), buf, n)); }
 
@@ -848,6 +881,15 @@ int __ftl_mac_kevent(int kq, const void* in, int n, void* out, int room, const v
     if (e[1] >> 16 & 0x4000) e[2] = (unsigned long)__ftl_mac_errno((int)e[2]);
   return r;
 }
+void* pthread_get_stackaddr_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (void*)a.__r[1];
+}
+unsigned long pthread_get_stacksize_np(pthread_t t) {
+  pthread_attr_t a;
+  return pthread_getattr_np(t, &a) ? 0 : (unsigned long)a.__stack;
+}
+typedef unsigned qos_class_t;
 int pthread_set_qos_class_self_np(unsigned c, int priority) { return (int)__ftl_mac_errno(__darwin_pthread_set_qos_class_self_np(c, priority)); }
 int pthread_cond_timedwait_relative_np(pthread_cond_t* c, pthread_mutex_t* m, const struct timespec* wait) {
   struct timespec t;

@@ -619,6 +619,7 @@ struct Stmt {
     u8 unroll = 0;
     SrcLoc loc;
     u8 ce_scope = 0;
+    bool in_library = false;   // (loc is then a line of the library, not of the program)
     Expr* expr = nullptr;
     Stmt* init = nullptr;
     Stmt* body = nullptr;
@@ -682,7 +683,7 @@ struct Func {
     bool req_unsat : 1 = false, ineligible : 1 = false, implicit : 1 = false, tmpl_inst : 1 = false;
     bool on_placeholders : 1 = false, spec_declared : 1 = false, ce_plain : 1 = false;
     bool is_noexcept : 1 = false, strict_noexcept : 1 = false, noexcept_false : 1 = false;
-    bool queued : 1 = false, body_use : 1 = false, declared_inline : 1 = false, inline_out_of_class : 1 = false;
+    bool queued : 1 = false, body_use : 1 = false, addr_evaluated : 1 = false, declared_inline : 1 = false, inline_out_of_class : 1 = false;
     bool in_class : 1 = false, dispatcher : 1 = false, fp_thunk : 1 = false, vol_locals : 1 = false;
     bool uses_alloca : 1 = false, always_inline : 1 = false, conv_by_name : 1 = false, is_friend : 1 = false;
     bool has_packs : 1 = false, rt_vol : 1 = false, wrapper_dispatch : 1 = false, ce_memo_yes : 1 = false, ce_memo_no : 1 = false;
@@ -723,6 +724,8 @@ struct Func {
         u32 ce_skip = 0;
         Type* friend_of = nullptr;
         Func* dispatch_of = nullptr;
+        Func* asm_alias = nullptr;
+        u32 asm_alias_off = 0, asm_section = 0;
         ThinVec<u32> pack_syms;
         ThinVec<u32> label_addrs;
         ThinVec<PlainPair<i64, Func*>> fp_table;
@@ -768,6 +771,9 @@ struct Program {
     Vec<Pair<Func*, Var*>> weak_addrs;
     Vec<Pair<Var*, u32>> section_vars;
     i64 fn_ids = 0;
+    // Per dispatcher, the targets of another function type that had no definition yet: calling one is undefined, so a
+    // program that never defines it is valid.
+    UnorderedMap<const Func*, UnorderedSet<const Func*>> other_type_arms;
     struct WeakInit {
         Var* obj;
         u32 off;
@@ -775,6 +781,7 @@ struct Program {
     };
     Vec<WeakInit> weak_inits;
     Vec<String>* strings = nullptr;
+    Vec<u64> string_ranks;   // in a program that went on from an earlier link's (front/checkpoint.cpp)
     UnorderedMap<const Func*, u32> fn_align;
     UnorderedMap<const Func*, u64> fn_isa;
     UnorderedMap<const Func*, u64> fn_low_isa;
@@ -800,6 +807,12 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<Pair<Func*, u32>> jit_exports;
+    Vec<Func*> fn_by_id;                     // of a program whose function pointers other code calls
+    UnorderedSet<const Func*> by_address;    // Parser::call_by_address
+    Func *jit_landed = nullptr, *jit_address = nullptr, *jit_fini = nullptr;
+    Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
+    UnorderedMap<const Func*, u32> asm_names;
 
     Var* exc_active = nullptr;
     Var* exc_parked = nullptr;

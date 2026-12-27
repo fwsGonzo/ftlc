@@ -27,11 +27,12 @@ namespace Ftl {
 
 namespace {
 
-DiagState global_diag_state = [] {
+DiagState default_diag_state() {
     DiagState s;
     for (int i = 0; i < warn_count; ++i) s.enabled[i] = warn_groups[i] & WDefault;
     return s;
-}();
+}
+DiagState global_diag_state = default_diag_state();
 DiagState& diag_state() { return global_diag_state; }
 
 void enqueue_rendered(String text, int tag, SrcLoc loc);
@@ -386,16 +387,13 @@ void diag_set_system_dirs(Vec<String> dirs) {
         if (String r = real_path(dirs[k].c_str()); !r.empty() && r != dirs[k]) dirs.push_back(std::move(r));
     system_dirs = std::move(dirs);
 }
-static Vec<String> quiet_files;
-void diag_set_quiet_files(Vec<String> files) { quiet_files = std::move(files); }
+static bool (*compiled_line)(void*, u32) = nullptr;
+static void* compiled_arg = nullptr;
+void diag_set_compiled_lines(bool (*of)(void*, u32), void* arg) { compiled_line = of, compiled_arg = arg; }
 static bool late_warnings = false;
 void diag_set_late(bool on) { late_warnings = on; }
-static bool line_in_quiet_file(u32 line) {
-    if (quiet_files.empty()) return false;
-    const char* f;
-    u32 l;
-    map_line(line, &f, &l, false);
-    return any_of(quiet_files, [&](const String& q) { return q == f; });
+static bool line_already_compiled(u32 line) {
+    return compiled_line && !late_warnings && line && compiled_line(compiled_arg, line);
 }
 bool diag_line_in_system_header(u32 line) {
     if (system_dirs.empty()) return false;
@@ -657,9 +655,13 @@ void diag_summary() {
     d.printed = 0;
 }
 
+void diag_find_color() { diag_state().color = -1, static_cast<void>(diag_color()); }
+void reset_cell_diagnostics() { diag_state() = default_diag_state(); }
+
 void diag_finish() {
     diag_summary();
     diag_fix_finish();
+    if (repl_worker && diag_state().errors) throw CellError{};
     std::exit(diag_state().errors ? 1 : 0);
 }
 
@@ -678,7 +680,7 @@ static void warning_text(Warn w, SrcLoc loc, const Message& m) {
     if (warn_on(w)) end_trial();
     u8 level = warn_on(w) && soft_depth == 0 ? pragma_level(w, loc) : PragmaIgnored;
     if (level == PragmaIgnored || (level == PragmaNone && !d.enabled[int(w)]) || diag_line_in_system_header(loc.line)
-        || (line_in_quiet_file(loc.line) && !late_warnings)) {
+        || (w != Warn::Odr && line_already_compiled(loc.line))) {
         d.pend = Pending{};
         return;
     }
@@ -786,7 +788,7 @@ void bail() {
 void diag_report(Diagnostic g) {
     DiagState& d = diag_state();
     bool is_error = g.severity == DiagSeverity::Error;
-    if (soft_depth > 0 || (!is_error && (d.warn_none || !d.src))) return;
+    if (soft_depth > 0 || (!is_error && (d.warn_none || !d.src || line_already_compiled(g.loc.line)))) return;
     if (trial_reports && !is_error) return trial_reports->push_back(std::move(g));
     end_trial();
     u8 pragma = is_error ? PragmaNone : pragma_level(g.flag, g.loc);

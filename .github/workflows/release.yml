@@ -113,7 +113,7 @@ jobs:
           while read -r sum name; do
             name=${name#\*} target=${name#ftlc-} target=${target%.exe}
             if [ "$target" = x64-linux ]; then cp build/stage2 "dist/$name"; continue; fi
-            arch=${target%%-*} os=${target#*-} gen=build/gen/$target
+            arch=${target%%-*} os=${target##*-} gen=build/gen/$target
             defines="-DFTL_ARCH_${arch^^} -DFTL_OS_${os^^}"
             build/mkembed src "$gen" "$target"
             build/stage2 $FLAGS $defines -Isrc -I"$gen" src/tools/mkimage.cpp -o "build/mkimage-$target"
@@ -121,7 +121,7 @@ jobs:
             build/stage2 $FLAGS $defines -Isrc -I"$gen" src/unity.cpp -static -o "build/cross-$target"
             mkdir -p "build/$target"
             case "$target" in  # (flags a hosted build needs: docs/build.md)
-              a64-linux) hosted=-fsigned-char ;;  # (FTLC assumes a signed plain char)
+              a64-linux|riscv64-rva23-linux) hosted=-fsigned-char ;;  # (FTLC assumes a signed plain char)
               wasm64-wasi) hosted=-Wno-unused-function ;;
               *) hosted= ;;
             esac

@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "backend/backend.h"
+#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+#include <elf.h>
+#include "os/linux/native.h"
+#include "os/linux/jit.h"
+#endif
 
 namespace Ftl::Backend {
 
@@ -11,6 +16,8 @@ namespace {
 
 constexpr u64 fixed_image_base = 0x400000;
 constexpr u64 page = os_info.max_page;
+// RISC-V: compressed instructions, the double-float calling convention.
+constexpr u32 elf_flags = arch_info.arch == Arch::Riscv64 ? 5 : 0;
 
 struct Relative {
     Vec<u64> relr, rela;
@@ -33,6 +40,28 @@ Relative encode_relative(Vec<u64> at) {
     return out;
 }
 
+constexpr u32 sht_riscv_attributes = 0x70000003;
+// The .riscv.attributes section: objdump takes the instruction set from it, and assumes rv64gc without one.
+[[maybe_unused]] String riscv_attributes(bool no_rvv) {
+    String isa = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0";
+    if (!no_rvv) isa += "_v1p0";
+    isa += "_zicbop1p0_zicond1p0_zicsr2p0_zifencei2p0_zihintpause2p0_zfa1p0_zca1p0_zcb1p0_zcd1p0_zba1p0_zbb1p0_zbs1p0";
+    String attrs;
+    attrs += '\x04', attrs += '\x10';  // Tag_RISCV_stack_align (ULEB128), 16
+    attrs += '\x05', attrs += isa, attrs += '\0';  // Tag_RISCV_arch (NTBS)
+    String out = "A";
+    StringView vendor("riscv\0", 6);
+    put_le(out, u32(4 + vendor.size() + 1 + 4 + attrs.size()));
+    out += vendor;
+    out += '\x01';  // Tag_File
+    put_le(out, u32(1 + 4 + attrs.size()));
+    return out += attrs;
+}
+
+struct NamedSection {
+    String name;
+    u64 addr = 0, off = 0, size = 0, align = 1, flags = 2;
+};
 struct SymbolData {
     u64 image_base;
     usize text_off, data_off, data_size, bss_end;
@@ -44,6 +73,7 @@ struct SymbolData {
     usize dynamic_size;
     const Vec<u64>* glob_addr;
     const Vec<u8>* glob_live;
+    const Vec<NamedSection>* named = nullptr;
 };
 [[maybe_unused]] void append_symbols(
     Vec<u8>& head, Vec<u8>& tail, usize base, LinkImage& img, const IR::Module& m, const SymbolData& sd
@@ -74,19 +104,53 @@ struct SymbolData {
         u64 addr, size;
     };
     Vec<Sym> syms;
+    // (after .rodata: .data.rel.ro, .dynstr and .dynamic, where the image has them)
+    const u16 first_named = u16(ShRodata + 1 + (sd.relro_size != 0) + 2 * (sd.dynamic_size != 0));
+    auto named_index = [&](StringView name) -> u16 {
+        if (!sd.named || name.empty()) return 0;
+        for (usize k = 0; k < sd.named->size(); ++k)
+            if ((*sd.named)[k].name == name) return u16(first_named + k);
+        return 0;
+    };
+    auto named_at = [&](u64 addr) -> u16 {
+        if (!sd.named) return 0;
+        for (usize k = 0; k < sd.named->size(); ++k)
+            if (addr >= (*sd.named)[k].addr && addr < (*sd.named)[k].addr + (*sd.named)[k].size)
+                return u16(first_named + k);
+        return 0;
+    };
     for (usize k = 0; k < fs.size(); ++k) {
+        Function* f = fs[k].second;
         u64 addr = image_base + text_off + fs[k].first;
         u64 size = (k + 1 < fs.size() ? fs[k + 1].first : img.code_size) - fs[k].first;
-        syms.push_back({fs[k].second->name, 2, ShText, addr, size});
+        u16 shndx = ShText;
+        if (f->alias_of && f->alias_of->text_pos >= 0) {
+            addr = image_base + text_off + u64(f->alias_of->text_pos) + f->alias_off;
+            if (u16 n = named_index(f->alias_of->section)) shndx = n;
+            size = 0;
+        } else if (u16 n = named_index(f->section)) {
+            shndx = n;
+        }
+        syms.push_back({f->name, 2, shndx, addr, size});
     }
-    if (img.debug || img.symbols)
+    if (img.debug || img.symbols) {
         for (usize i = 0; i < m.globals.size(); ++i) {
             const Global& g = m.globals[i];
             if (!(*sd.glob_live)[i] || g.tls || g.name.empty() || g.name[0] == '.') continue;
             u64 addr = (*sd.glob_addr)[i];
             u16 sec = addr - sd.ro_addr < sd.ro_size ? ShRodata : addr - sd.relro_addr < sd.relro_size ? ShRelro : g.zero ? ShBss : ShData;
+            if (u16 n = named_index(g.section)) sec = n;
+            else if (u16 n = named_at(addr)) sec = n;
             syms.push_back({g.name, 1, sec, addr, g.size});
         }
+        for (const auto& ns : m.named_syms) {
+            if (ns.global < 0 || usize(ns.global) >= m.globals.size() || !(*sd.glob_live)[usize(ns.global)]) continue;
+            u64 addr = (*sd.glob_addr)[ns.global] + u64(ns.offset);
+            u16 sec = named_at(addr);
+            if (!sec) sec = ShData;
+            syms.push_back({ns.name, 1, sec, addr, ns.size});
+        }
+    }
     UnorderedMap<StringView, u32> uses;
     for (const Sym& s : syms) ++uses[s.name];
     auto local = [&](const Sym& s) {
@@ -109,11 +173,13 @@ struct SymbolData {
     usize sym_size = base + tail.size() - sym_off;
     usize str_off = base + tail.size();
     put(strtab.data(), strtab.size());
-    Vec<Pair<const char*, String>> dwarf;
-    if (img.debug) dwarf = dwarf_sections(img, image_base + text_off, m, *sd.glob_addr);
-    Vec<usize> dwarf_off;
-    for (auto& [name, bytes] : dwarf) {
-        dwarf_off.push_back(base + tail.size());
+    Vec<Pair<const char*, String>> extra;
+    if (img.debug) extra = dwarf_sections(img, image_base + text_off, m, *sd.glob_addr);
+    usize n_debug = extra.size();
+    if constexpr (arch_info.arch == Arch::Riscv64) extra.push_back({".riscv.attributes", riscv_attributes(img.no_rvv)});
+    Vec<usize> extra_off;
+    for (auto& [name, bytes] : extra) {
+        extra_off.push_back(base + tail.size());
         put(bytes.data(), bytes.size());
     }
     String shstr(1, '\0');
@@ -128,8 +194,11 @@ struct SymbolData {
         n_str = shname(".strtab"), n_ro = shname(".rodata");
     u32 n_relro = sd.relro_size ? shname(".data.rel.ro") : 0, n_dynamic = sd.dynamic_size ? shname(".dynamic") : 0;
     u32 n_dynstr = sd.dynamic_size ? shname(".dynstr") : 0;
-    Vec<u32> n_dwarf;
-    for (auto& d : dwarf) n_dwarf.push_back(shname(d.first));
+    Vec<u32> n_named;
+    if (sd.named)
+        for (const NamedSection& ns : *sd.named) n_named.push_back(shname(ns.name.c_str()));
+    Vec<u32> n_extra;
+    for (auto& d : extra) n_extra.push_back(shname(d.first));
     u32 n_shstr = shname(".shstrtab");
     put(shstr.data(), shstr.size());
     pad(8);
@@ -153,9 +222,15 @@ struct SymbolData {
         sh(n_dynstr, 3, 2, sd.data_addr + data_size - 8, sd.data_off + data_size - 8, 1, 0, 0, 1, 0);
         sh(n_dynamic, 6, 3, sd.data_addr + data_size, sd.data_off + data_size, sd.dynamic_size, dynstr, 0, 8, 16);
     }
-    for (usize k = 0; k < dwarf.size(); ++k) sh(n_dwarf[k], 1, 0, 0, dwarf_off[k], dwarf[k].second.size(), 0, 0, 1, 0);
+    if (sd.named)
+        for (usize k = 0; k < sd.named->size(); ++k) {
+            const NamedSection& ns = (*sd.named)[k];
+            sh(n_named[k], 1, ns.flags, ns.addr, ns.off, ns.size, 0, 0, ns.align, 0);
+        }
+    for (usize k = 0; k < extra.size(); ++k)
+        sh(n_extra[k], k < n_debug ? 1 : sht_riscv_attributes, 0, 0, extra_off[k], extra[k].second.size(), 0, 0, 1, 0);
     sh(n_shstr, 3, 0, 0, shstr_off, shstr.size(), 0, 0, 1, 0);
-    u16 shnum = u16(8 + (sd.relro_size != 0) + 2 * (sd.dynamic_size != 0) + dwarf.size());
+    u16 shnum = u16(first_named + n_named.size() + extra.size() + 1);
     auto patch = [&](usize at, auto v) { std::memcpy(&head[at], &v, sizeof v); };
     patch(40, u64{sh_off}), patch(58, u16{64});
     patch(60, shnum), patch(62, u16(shnum - 1));
@@ -167,6 +242,50 @@ struct SymbolData {
 #include "os/windows/pe.h"
 #endif
 
+namespace {
+
+constexpr char elf_loader[] = "/lib64/ld-linux-x86-64.so.2";
+constexpr char elf_names[] = "\0libc.so.6\0libdl.so.2\0libpthread.so.0\0dlsym";
+constexpr usize dynamic_entries = 13;
+
+struct DynamicSection {
+    u64 addr = 0;
+    usize names = 0, symbols = 0, relocs = 0, table = 0;
+};
+
+DynamicSection place_dynamic(Vec<u8>& data, u64 data_addr) {
+    while ((data_addr + data.size()) % 16) data.push_back(0);
+    DynamicSection d;
+    d.addr = data_addr + data.size();
+    d.names = sizeof elf_loader;
+    d.symbols = (d.names + sizeof elf_names + 7) & ~usize{7};
+    d.relocs = d.symbols + 2 * 24;
+    d.table = d.relocs + 24;
+    data.resize(data.size() + d.table + dynamic_entries * 16, 0);
+    return d;
+}
+
+void fill_dynamic(
+    Vec<u8>& data, u64 data_addr, const DynamicSection& d, const IR::Module& m, const Vec<u64>& glob_addr,
+    const Vec<u8>& glob_live
+) {
+    u8* base = data.data() + (d.addr - data_addr);
+    auto put = [&](usize at, auto... v) { ((std::memcpy(base + at, &v, sizeof v), at += sizeof v), ...); };
+    std::memcpy(base, elf_loader, sizeof elf_loader);
+    std::memcpy(base + d.names, elf_names, sizeof elf_names);
+    put(d.symbols + 24, u32{38}, u8{0x12}, u8{0}, u16{0}, u64{0}, u64{0});
+    u64 slot = 0;
+    for (usize i = 0; i < m.globals.size(); ++i)
+        if (glob_live[i] && m.globals[i].name == "__ftl_dl_dlsym") slot = glob_addr[i];
+    constexpr u64 r_x86_64_64 = 1;
+    if (slot) put(d.relocs, slot, u64{1} << 32 | r_x86_64_64, u64{0});
+    enum : u64 { Needed = 1, Strtab = 5, Symtab = 6, Rela = 7, RelaSz = 8, RelaEnt = 9, StrSz = 10, SymEnt = 11, Debug = 21, BindNow = 24 };
+    put(d.table, u64{Needed}, u64{1}, u64{Needed}, u64{11}, u64{Needed}, u64{22}, u64{Strtab}, d.addr + d.names, u64{Symtab}, d.addr + d.symbols,
+        u64{Rela}, d.addr + d.relocs, u64{RelaSz}, u64{slot ? 24u : 0u}, u64{RelaEnt}, u64{24}, u64{StrSz},
+        u64{sizeof elf_names}, u64{SymEnt}, u64{24}, u64{BindNow}, u64{0}, u64{Debug}, u64{0});
+}
+
+}
 [[gnu::always_inline]] static inline void mark_live(const LinkImage& img, const IR::Module& m, Vec<u8>& glob_live,
                                                    Vec<u8>& str_live) {
     Vec<i32> work;
@@ -174,7 +293,7 @@ struct SymbolData {
         if (r.kind != RelocKind::Abs32 && r.kind != RelocKind::Rel32 && r.kind != RelocKind::TpOff32
             && r.kind != RelocKind::A64MovAbs32 && r.kind != RelocKind::ImageOff32
             && r.kind != RelocKind::A64MovTpOff32 && r.kind != RelocKind::A64AdrPage21
-            && r.kind != RelocKind::A64TpSub12)
+            && r.kind != RelocKind::A64TpSub12 && r.kind != RelocKind::RvHi20 && r.kind != RelocKind::RvTpHi20)
             continue;
         if (img.pie && r.kind == RelocKind::Abs32)
             fatal("an asm block uses the absolute address of '{}', which -pie does not allow: make it rip-relative or "
@@ -222,7 +341,7 @@ StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
 void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u64 image_base = img.pie ? 0 : fixed_image_base;
     const StartFixups need = start_fixups(img, m);
-    const u16 headers = u16(4 + img.pie + need.relocates() + 2 * need.relro);
+    const u16 headers = u16(4 + img.pie + need.relocates() + 2 * need.relro + 3 * dynamic_loading);
     usize text_align = max<usize>(img.code_align, 16);
     usize text_off = target_os_windows ? page : (64 + headers * 56 + text_align - 1) & ~(text_align - 1);
     usize text_end = text_off + img.code_size;
@@ -242,6 +361,10 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (m.globals[i].readonly && !m.globals[i].zero && !m.globals[i].tls)
             ro_glob[i] = img.pie && !m.globals[i].relocs.empty() ? Relro : Ro;
     for (i32 g : m.const_pool) ro_glob[g] = Ro;
+#if defined(FTL_ARCH_X64) && defined(FTL_OS_LINUX)
+    if (jit_image) return write_jit_image(path, img, m, glob_live, str_live, ro_glob);
+    if (native_object) return write_native_object(path, img, m, glob_live, str_live, ro_glob);
+#endif
     Vec<u8> ro, relro, data;
     {
         usize ro_bytes = 0, bytes = 64 + 64 + 64;
@@ -257,8 +380,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
     Vec<u64> str_addr(m.strings.size(), 0), glob_addr(m.globals.size(), 0);
     UnorderedMap<StringView, u64> pooled;
-    for (usize i = 0; i < m.strings.size(); ++i) {
-        if (!str_live[i]) continue;
+    for (u32 i : m.string_order(str_live)) {
         auto [it, fresh] = pooled.emplace(StringView(m.strings[i]), ro_addr + ro.size());
         str_addr[i] = it->second;
         if (!fresh) continue;
@@ -341,6 +463,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         dynamic_size = 16 * (relative.rela.empty() ? 11 : 14);
         data.resize(data.size() + (dynamic_addr + dynamic_size - relr_addr), 0);
     }
+    DynamicSection dyn;
+    if (dynamic_loading) dyn = place_dynamic(data, data_addr);
     usize bss = data.size();
     for (int big = 0; big < 2; ++big)
         for (usize i = 0; i < m.globals.size(); ++i) {
@@ -385,6 +509,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         if (!relative.rela.empty()) put(dt_rela, rela_addr, dt_rela + 1, u64{24 * relative.rela.size()}, dt_rela + 2, u64{24});
         put(dt_flags, u64{8}, dt_flags_1, u64{0x08000001}, u64{0}, u64{0});
     }
+    if (dynamic_loading) fill_dynamic(data, data_addr, dyn, m, glob_addr, glob_live);
     static_assert(std::endian::native == std::endian::little, "patch32 stores the word's host bytes");
     auto patch32 = [&](u32 at, u32 v) { std::memcpy(img.code + at, &v, 4); };
     auto patch_or = [&](u32 at, u32 bits) {
@@ -444,6 +569,32 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
                 u32 scale = a64_lo12_scale(w);
                 if (addr & ((1u << scale) - 1)) fatal("internal: a misaligned low-12 relocation");
                 patch_or(r.at, u32((addr & 0xFFF) >> scale) << 10);
+                break;
+            }
+            case RelocKind::RvCall: {
+                if (r.func->text_pos < 0 && r.func->undefined) break;
+                if (r.func->text_pos < 0) fatal("internal: call to unemitted function '{}'", r.func->name);
+                i64 off = r.func->text_pos + r.addend - i64(r.at);
+                if (off >= i64{0x7FFFF800} || off < -i64{0x7FFFF800}) fatal("text too large for auipc");
+                patch_or(r.at, u32(off + 0x800) & 0xFFFFF000);
+                patch_or(r.at + 4, u32(off) << 20);
+                break;
+            }
+            case RelocKind::RvHi20:
+            case RelocKind::RvLo12I:
+            case RelocKind::RvLo12S:
+            case RelocKind::RvTpHi20:
+            case RelocKind::RvTpLo12I:
+            case RelocKind::RvTpLo12S: {
+                u64 addr = (r.is_string ? str_addr[r.index] : glob_addr[r.index]) + u64(r.addend);
+                bool tls = r.kind >= RelocKind::RvTpHi20;
+                i64 v = tls ? i64(addr - tcb_addr) : i64(addr);
+                // lui makes a signed 32-bit value.
+                if (v >= i64{0x7FFFF800} || v < -i64{0x7FFFF800})
+                    fatal(tls ? "thread-local data too large" : "data segment too large for absolute addressing");
+                if (r.kind == RelocKind::RvHi20 || r.kind == RelocKind::RvTpHi20) patch_or(r.at, u32(v + 0x800) & 0xFFFFF000);
+                else if (r.kind == RelocKind::RvLo12I || r.kind == RelocKind::RvTpLo12I) patch_or(r.at, u32(v) << 20);
+                else patch_or(r.at, (u32(v) & 0x1F) << 7 | (u32(v) >> 5 & 0x7F) << 25);
                 break;
             }
             case RelocKind::CallRel32: {
@@ -531,15 +682,22 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const u8 ident[16] = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0};
     std::memcpy(out.data(), ident, 16);
     put(16, u16(img.pie ? 3 : 2), u16{arch_info.elf_machine}, u32{1}, u64{image_base + text_off + img.entry}, u64{64});
+    put(48, elf_flags);
     put(52, u16{64}, u16{56}, headers);
-    constexpr u32 pt_load = 1, pt_dynamic = 2, pt_phdr = 6, pt_gnu_stack = 0x6474e551, pt_gnu_relro = 0x6474e552,
-                  pf_x = 1, pf_w = 2, pf_r = 4;
+    constexpr u32 pt_load = 1, pt_dynamic = 2, pt_interp = 3, pt_phdr = 6, pt_tls = 7, pt_gnu_stack = 0x6474e551,
+                  pt_gnu_relro = 0x6474e552, pf_x = 1, pf_w = 2, pf_r = 4;
     usize ph = 64;
     auto segment = [&](u32 type, u32 flags, u64 off, u64 addr, u64 file_size, u64 mem_size, u64 align) {
         put(ph, type, flags, off, addr, addr, file_size, mem_size, align);
         ph += 56;
     };
     if (img.pie) segment(pt_phdr, pf_r, 64, 64, headers * 56, headers * 56, 8);
+    if (dynamic_loading) {
+        u64 at = dyn.addr - data_addr + data_off;
+        segment(pt_interp, pf_r, at, dyn.addr, sizeof elf_loader, sizeof elf_loader, 1);
+        segment(pt_dynamic, pf_r | pf_w, at + dyn.table, dyn.addr + dyn.table, dynamic_entries * 16, dynamic_entries * 16, 8);
+        segment(pt_tls, pf_r, tls_start - data_addr + data_off, tls_start, tls_size, tls_size, tls_align);
+    }
     segment(pt_load, pf_r | pf_x, 0, image_base, text_end, text_end, segment_align);
     segment(pt_load, pf_r, ro_off, ro_addr, ro.size(), ro.size(), segment_align);
     if (!relro.empty()) segment(pt_load, pf_r | pf_w, relro_off, relro_addr, relro.size(), relro.size(), segment_align);
@@ -548,10 +706,46 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         segment(pt_dynamic, pf_r | pf_w, data_off + (dynamic_addr - data_addr), dynamic_addr, dynamic_size, dynamic_size, 8);
     if (!relro.empty()) segment(pt_gnu_relro, pf_r, relro_off, relro_addr, relro.size(), relro.size(), 1);
     segment(pt_gnu_stack, pf_r | pf_w, 0, 0, 0, 0, 16);
+    Vec<NamedSection> named;
+    auto add_named = [&](String name, u64 addr, u64 off, u64 size, u64 align, u64 flags) {
+        if (name.empty() || !size) return;
+        for (NamedSection& ns : named)
+            if (ns.name == name) {
+                u64 end = max(ns.addr + ns.size, addr + size);
+                ns.addr = min(ns.addr, addr);
+                ns.off = min(ns.off, off);
+                ns.size = end - ns.addr;
+                ns.align = max(ns.align, align);
+                ns.flags |= flags;
+                return;
+            }
+        named.push_back({std::move(name), addr, off, size, align ? align : 1, flags});
+    };
+    Vec<Pair<usize, Function*>> placed;
+    for (Function* f : m.funcs)
+        if (f->text_pos >= 0) placed.push_back({usize(f->text_pos), f});
+    stable_sort(placed, [](auto& a, auto& b) { return a.first < b.first; });
+    for (usize k = 0; k < placed.size(); ++k) {
+        Function* f = placed[k].second;
+        if (f->section.empty() || f->alias_of) continue;
+        usize start = placed[k].first;
+        usize end = k + 1 < placed.size() ? placed[k + 1].first : img.code_size;
+        if (end < start) end = start;
+        add_named(f->section, image_base + text_off + start, text_off + start, end - start, 16, 6);
+    }
+    for (usize i = 0; i < m.globals.size(); ++i) {
+        const Global& g = m.globals[i];
+        if (!glob_live[i] || g.section.empty()) continue;
+        u64 addr = glob_addr[i];
+        u64 off = addr >= data_addr ? data_off + (addr - data_addr)
+                : !relro.empty() && addr >= relro_addr ? relro_off + (addr - relro_addr) : ro_off + (addr - ro_addr);
+        u64 flags = g.readonly && !g.zero ? 2u : 3u;
+        add_named(g.section, addr, off, g.size, g.align, flags);
+    }
     if (syms)
         append_symbols(out, tail, data_off + data.size(), img, m,
                        {image_base, text_off, data_off, data.size(), max<usize>(bss, data.size()), data_addr, ro_off,
-                        ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live});
+                        ro.size(), ro_addr, relro_off, relro.size(), relro_addr, dynamic_size, &glob_addr, &glob_live, &named});
     const u8 pad[16] = {};
     auto bytes = [](const void* p, usize n) { return StringView(static_cast<const char*>(p), n); };
     write_output_file(path,
@@ -574,7 +768,7 @@ String object_file(const String& payload) {
         "ELF";
     out += '\x02', out += '\x01', out += '\x01', out += '\0';
     out.append(8, '\0');
-    put(u16{1}, u16{arch_info.elf_machine}, u32{1}, u64{0}, u64{0}, shoff, u32{0});
+    put(u16{1}, u16{arch_info.elf_machine}, u32{1}, u64{0}, u64{0}, shoff, elf_flags);
     put(u16{64}, u16{0}, u16{0}, u16{64}, u16{3}, u16{2});
     out += payload;
     out.append(shstr, sizeof shstr);

@@ -140,7 +140,7 @@ Expr* Parser::string_ctor2(Expr* target, Expr* a, Expr* b, SrcLoc loc, const cha
             loc
         );
     if (a->ty->is_struct() && same_type(a->ty, b->ty) && a->ty->sd->tmpl
-        && interner().name(a->ty->sd->tmpl->name) == "__ftl_rev" && a->ty->sd->fields.size() == 1
+        && interner().name(a->ty->sd->tmpl->name) == "reverse_iterator" && a->ty->sd->fields.size() == 1
         && a->ty->sd->fields[0].ty->is_ptr() && a->ty->sd->fields[0].ty->base->kind == TypeKind::Char) {
         Var* f = new_temp(a->ty, loc);
         Var* l = new_temp(a->ty, loc);
@@ -218,7 +218,12 @@ Expr* Parser::initializer() {
 
 Expr* Parser::designated_element() {
     bool field = is(Tok::Dot) && peek(1).kind == Tok::Ident;
-    bool idx = !cxx() && is(Tok::LBrack);
+    bool idx = is(Tok::LBrack);
+    if (idx && cxx()) {   // or a lambda, which has none of these after its captures ([[ starts an attribute)
+        usize e = closer(pos_) + 1;
+        Tok after = e < toks_.size() ? toks_[e].kind : Tok::Eof;
+        idx = after == Tok::Assign || after == Tok::Dot || (after == Tok::LBrack && toks_[e + 1].kind != Tok::LBrack);
+    }
     bool gnu = is(Tok::Ident) && peek(1).kind == Tok::Colon;
     if (!field && !idx && !gnu) return initializer();
     SrcLoc loc = peek().loc();

@@ -197,7 +197,7 @@ struct alignas(64) Inst {
     bool int_addr : 1 = false;
     bool call_copy : 1 = false;
     bool musttail : 1 = false;
-    bool spare : 1 = false;
+    bool func_addr : 1 = false;
     bool fresh = false;
     bool lifetime = false;
     u8 tbaa = 0;
@@ -465,6 +465,10 @@ struct Function {
     void* code = nullptr;
     void* memo = nullptr;
     i64 text_pos = -1, table_pos = -1;
+    i32 address_arg = -1;   // of an undefined function: calls go to the address in this word of its stack arguments
+    Function* alias_of = nullptr;
+    u32 alias_off = 0;
+    String section;
     u64 written_params = ~u64{0};
     u64 target_isa = 0;
     u64 low_isa = 0;
@@ -472,6 +476,8 @@ struct Function {
     i8 allocator = -1;
     bool reachable = false;
     bool avx512_target = false;
+    bool variadic = false;
+    u32 fixed_params = 0;
     u32 decl_line = 0;
     ThinVec<u8> restrict_params;
     ThinVec<u32> deref_params;
@@ -599,7 +605,7 @@ struct Function {
     }
 };
 #ifndef FTL_CHECKED
-static_assert(sizeof(void*) != 8 || sizeof(Function) == 480 + sizeof(String), "Function: 504 bytes (ftlc)");
+static_assert(sizeof(void*) != 8 || sizeof(Function) == 512 + 2 * sizeof(String), "Function: 560 bytes (ftlc)");
 #endif
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Inst*) { return usize(f.next_id); }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Block*) { return f.blocks.size(); }
@@ -836,6 +842,8 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+    bool imported = false;   // (--native-object) the address of the C library's object of this name
+    String section;
     struct Reloc {
         u32 offset;
         i32 string_index;
@@ -863,7 +871,23 @@ struct Module {
     Vec<Function*> funcs;
     Unique<UnorderedMap<const Function*, Vec<AsmFix>>> asm_fixes;
     Vec<Global> globals;
+    struct NamedSym {
+        String name;
+        i64 offset = 0;
+        i32 global = -1;
+        u32 size = 0;
+    };
+    Vec<NamedSym> named_syms;
     Vec<String> strings;
+    Vec<u64> string_ranks;   // where each belongs among the others, if that is not where it is
+    Vec<u32> string_order(const Vec<u8>& live) const {
+        Vec<u32> order;
+        for (usize i = 0; i < strings.size(); ++i)
+            if (live[i]) order.push_back(u32(i));
+        auto rank = [&](u32 i) { return i < string_ranks.size() ? string_ranks[i] : u64{1} << 32 | i; };
+        if (!string_ranks.empty()) std::ranges::stable_sort(order, {}, rank);
+        return order;
+    }
     Vec<u8> written_globals;
     Vec<u8> address_taken_globals;
     FunctionSizes function_sizes;
@@ -877,6 +901,7 @@ struct Module {
     bool popcnt = false;
     bool fma = false;
     bool avx512 = false;
+    bool no_rvv = false;
     u64 isa = 0;
     bool null_checks = false;
     bool optimize_size = false;
@@ -888,7 +913,16 @@ struct Module {
     u64 max_memory = 0;
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
+    struct JitExport {
+        Function* f;
+        String name, why;   // why: what keeps the host from calling it (f is null)
+    };
+    struct {
+        Vec<JitExport> exports;
+        Function *init = nullptr, *fini = nullptr;
+    } jit;
     i64 fn_ids = 0;
+    Vec<Function*> fn_entries;   // what the host calls for a function pointer, by its number from first_fn; or null
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;

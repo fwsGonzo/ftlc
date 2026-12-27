@@ -1902,7 +1902,9 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     if (cxx() && fn_ && !unevaluated() && v->is_lvalue() && writes_in(v) && name != "emplace_back") {
         Var* p = new_temp(obj_const(v) ? pointee_const_ptr(v->ty) : ptr(v->ty), loc);
         Expr* pre = assign(var_ref(p, loc), addr_of(v));
-        return comma(pre, vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc));
+        Expr* r = vector_method(un(ExprKind::Deref, v->ty, var_ref(p, loc)), name, args, loc);
+        bool element = (name == "front" || name == "back" || name == "at") && lvalue_like(r);
+        return element ? lvalue_comma(comma(pre, r)) : comma(pre, r);
     }
     if (!emplacing_) check_const_modifier(v, name, loc);
     if (name == "at") ++not_noexcept_;
@@ -1925,7 +1927,7 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
             Override emplacing(emplacing_, true);
             r = vector_method(deref(var_ref(pv, loc), loc), name, args, loc);
         }
-        return comma(comma(set, cast(r, void_type)), last_elem(pv));
+        return lvalue_comma(comma(comma(set, cast(r, void_type)), last_elem(pv)));
     }
     if (name == "size") return un(ExprKind::Cast, ulong_type, vec_size(v));
     if (name == "empty") return bin(ExprKind::Eq, cmp_type(), vec_size(v), int_lit(0, ulong_type));
@@ -2191,6 +2193,7 @@ bool Parser::exec_policy_arg(const Vec<Expr*>& args, usize callee) {
 }
 
 Vec<Expr*> Parser::parse_args() {
+    Override object(qual_obj_, nullptr);   // (in p->Base::f(p->x), Base::f is still asked for on *p afterwards)
     Vec<Expr*> args;
     usize callee = pos_ > 0 && toks_[pos_ - 1].kind == Tok::Ident ? pos_ - 1 : SIZE_MAX;
     expect(Tok::LParen);
@@ -4150,6 +4153,18 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         if (Expr* e = gcc_builtin(name, loc)) return e;
     if (name == "__builtin_syscall") {
         auto a = call_args();
+        // The code generator replaces the bodies of these, but for the first; the system call keeps them from
+        // being inlined.
+        static constexpr StringView direct[] = {
+            "__ftl_jit_syscall", "setjmp", "longjmp", "sigsetjmp", "__ftl_sig_tramp", "__ftl_vdso_call",
+            "__ftl_fnptr_raw", "__ftl_fnptr_raw_wide", "__ftl_dl_call", "__ftl_dl_entry", "__ftl_host_entry",
+            "__ftl_clone", "__ftl_spawn_clone"};
+        if (jit_image && !(fn_ && fn_->runtime && contains(direct, interner().name(fn_->name)))) {
+            if (a.size() > 7) fatal(loc, "__builtin_syscall takes a number and at most six arguments");
+            for (Expr*& x : a) x = cast(x, long_type);
+            while (a.size() < 7) a.push_back(int_lit(0, long_type, loc));
+            return call(rt("__ftl_jit_syscall"), std::move(a), loc);
+        }
         Expr* e = mk(ExprKind::Syscall, long_type, loc);
         for (Expr* x : a) e->args().push_back(cast(x, long_type));
         return e;
@@ -4327,6 +4342,9 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     }
     if (nullary("__builtin_ftl_optimizing")) return int_lit(lex_options.optimize ? 1 : 0, bool_type, loc);
     if (nullary("__builtin_ftl_cxx26")) return int_lit(lex_options.cxx26 ? 1 : 0, bool_type, loc);
+    if (nullary("__builtin_ftl_dlopen")) return int_lit(dynamic_loading, int_type, loc);
+    if (nullary("__builtin_ftl_jit")) return int_lit(jit_image, int_type, loc);
+    if (nullary("__builtin_ftl_native_object")) return int_lit(native_object, int_type, loc);
     if (nullary("__builtin_ftl_stack_protector")) return int_lit(stack_protector, int_type, loc);
     if (nullary("__builtin_ftl_hardened")) {
         hard_off_seen_ = !lex_options.hardened;

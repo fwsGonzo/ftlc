@@ -315,7 +315,10 @@ static bool inlining_callee(const Function* g) {
 static bool inlining_edge(const Inst* call, const Function* caller = nullptr) {
     const Function* g = call->callee;
     if (call->ops.size() < g->params.size() || call->musttail) return false;
-    if (caller && !g->fnptr_table.empty() && !call->ops[g->dispatch_arg]->is_const()) return false;
+    if (caller && !g->fnptr_table.empty()
+        && (g->dispatch_arg < 0 || usize(g->dispatch_arg) >= call->ops.size() || !call->ops[g->dispatch_arg]
+            || !call->ops[g->dispatch_arg]->is_const()))
+        return false;
     if (caller && g->fnptr_thunk && !caller->fnptr_table.empty()) return false;
     const Vec<Inst*>& in = call->block->insts;
     if (!g->always_inline && in.size() >= 2 && in.back()->op == Op::Unreachable && in[in.size() - 2] == call)
@@ -1691,8 +1694,8 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     constexpr u32 loop_hinted_limit = 200;
     constexpr u32 few_trips_limit = 300;
     constexpr i64 few_trips = 4;
-    constexpr u32 float_leaf_loop_limit = 100;
-    constexpr u32 loop_plain_limit = 100;
+    constexpr u32 float_leaf_loop_limit = 180;
+    constexpr u32 loop_plain_limit = 160;
     constexpr u32 two_site_loop_limit = 250;
     constexpr u32 two_site_caller_cap = 1250;
     constexpr u32 local_array_loop_limit = 1300;
@@ -2922,7 +2925,8 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         f->reachable = f == m.main || f->name == "__ftl_exit"
             || (!target_start_hook.empty() && f->name == target_start_hook)
             || (stack_protector && (f->name == "__stack_chk_fail" || f->name == "__ftl_ssp_init"))
-            || (!m.main && !f->is_runtime && !(f->attrs & FnAttr::Internal));
+            || (!m.main && !f->is_runtime && !(f->attrs & FnAttr::Internal))
+            || !f->section.empty();
         if (f->reachable) work.push_back(f);
     }
     auto visit = [&](Function* g) {
@@ -2931,15 +2935,22 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
         work.push_back(g);
     };
     for (const auto& [w, name] : m.host_exports) visit(w);
+    for (const auto& x : m.jit.exports)
+        if (x.f) visit(x.f);
+    for (Function* f : m.fn_entries)
+        if (f) visit(f);
+    for (Function* f : {m.jit.init, m.jit.fini})
+        if (f) visit(f);
   again:
     while (!work.empty()) {
         Function* f = take_back(work);
         for (Function* g : f->fnptr_table) visit(g);
+        if (f->alias_of) visit(f->alias_of);
         if (auto it = pos.find(f); it != pos.end()) {
             for (Function* g : callees[it->second]) visit(g);
         } else {
             for (Inst* i : insts_of(*f))
-                if (i->op == Op::Call) visit(i->callee);
+                if (i->op == Op::Call || (i->op == Op::GlobalAddr && i->func_addr)) visit(i->callee);
         }
     }
     if (m.asm_fixes) {

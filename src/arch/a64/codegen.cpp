@@ -35,6 +35,7 @@ struct DataFix {
     i64 addend;
     bool is_string;
     RelocKind kind;
+    IR::Function* func = nullptr;
 };
 bool pie_output = target_os_macos;
 void mov_addr(A64Asm& a, Vec<DataFix>& fixes, u32 r, i32 index, bool is_string, bool tls) {
@@ -65,6 +66,12 @@ u32 sf_of(Ty t) { return t == Ty::I32 || t == Ty::I16 || t == Ty::I8 ? 0 : 1; }
 u32 dbl_of(Ty t) { return t == Ty::F64 ? 1 : 0; }
 u32 log2_size(Ty t) { return u32(std::countr_zero(ty_size(t))); }
 i32 next_arg(bool fp, u32 (&n)[3]) { return n[fp] < 8 ? i32(n[fp]++) : -1 - i32(n[2]++); }
+// The place of argument k of the call c. macOS passes the variable arguments of its own functions on the stack.
+i32 next_call_arg(const Inst* c, usize k, u32 (&n)[3]) {
+    if (target_os_macos && c->callee && c->callee->undefined && c->callee->variadic && k >= c->callee->fixed_params)
+        return -1 - i32(n[2]++);
+    return next_arg(in_v(c->ops[k]->ty), n);
+}
 
 enum class LinkReg : u8 { Reserved, CallerSaved, Preserved };
 const RegisterFile& a64_register_file(LinkReg lr, bool fp_free) {
@@ -243,8 +250,8 @@ class FuncGen : public FuncAlloc<FuncGen> {
             for (usize k = 0; k < i->ops.size() && k < 2; ++k) hint(i->ops[k], result_reg(i->ops[0], k ? i->ops[1] : nullptr));
         if (i->op == Op::Call) {
             u32 n[3] = {};
-            for (Inst* o : i->ops)
-                if (i32 r = next_arg(in_v(o->ty), n); r >= 0) hint(o, in_v(o->ty) ? V + r : r);
+            for (usize k = 0; k < i->ops.size(); ++k)
+                if (i32 r = next_call_arg(i, k, n); r >= 0) hint(i->ops[k], in_v(i->ops[k]->ty) ? V + r : r);
         }
     }
     void arg_hints() {
@@ -372,14 +379,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
         if (!k || v[k - 1] != c || !(r->ops.empty() || (r->ops.size() == 1 && r->ops[0] == c))) return false;
         if (target_os_macos && c->callee && c->callee->undefined && c->ty == Ty::I32) return false;
         u32 n[3] = {};
-        for (const Inst* o : c->ops) next_arg(in_v(o->ty), n);
+        for (usize k = 0; k < c->ops.size(); ++k) next_call_arg(c, k, n);
         return n[2] == 0;
     }
     void note_musttail(ThinVec<MustTail>& list) {
         for (const Inst* c : insts_of(f_)) {
             if (c->op != Op::Call || !c->musttail || c->dead || tail_call(c)) continue;
             u32 n[3] = {};
-            for (const Inst* o : c->ops) next_arg(in_v(o->ty), n);
+            for (usize k = 0; k < c->ops.size(); ++k) next_call_arg(c, k, n);
             const Inst* r = c->block->terminator();
             missed_tail(list, c, f_.calls_setjmp ? TailMiss::Setjmp : !may_tail_ && !optimized_ ? TailMiss::Unoptimized
                 : !may_tail_ ? TailMiss::LocalInMemory : n[2] ? TailMiss::StackArgs
@@ -393,7 +400,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         for (Inst* i : insts_of(f_)) {
             if (i->dead) continue;
             auto tls = [&](const Inst* g) { return tls_global(g) && (target_os_macos || tls_bound >> 24); };
-            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr)) needs_fp_ = true;
+            if (is_asm(i, AsmOp::ReturnAddr) || is_asm(i, AsmOp::FrameAddr) || is_asm(i, AsmOp::Blob)) needs_fp_ = true;
             if (tls(i) || any_of(i->ops, tls)) lr_temp_ = true;
             if (i->op == Op::Alloca) align_ = max(align_, i->align()), alloca = true;
         }
@@ -1127,7 +1134,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     void place_constants() {
         auto wanted = [](const Inst* c) {
-            return c->op == Op::Const || c->op == Op::FConst || c->op == Op::GlobalAddr || c->op == Op::StrAddr;
+            return c->op == Op::Const || c->op == Op::FConst || (c->op == Op::GlobalAddr && !c->func_addr) || c->op == Op::StrAddr;
         };
         if (f_.blocks.size() < 2) return;
         refresh_uses();
@@ -1273,7 +1280,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 return u->ops[1] == c && compare_imm_ok(compare_bound(u->op, sf_of(c->ty) ? v : i64(i32(v)), sf_of(c->ty)));
         }
     }
-    bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && g->imm >= 0 && mod_.globals[g->imm].tls; }
+    bool tls_global(const Inst* g) const { return g->op == Op::GlobalAddr && !g->func_addr && g->imm >= 0 && mod_.globals[g->imm].tls; }
     static bool cond_reader(const Inst* u, const Inst* i) {
         return u->op == Op::CondBr || (u->op == Op::Select && u->ops[0] == i && u->ops[1] != i && u->ops[2] != i);
     }
@@ -1325,10 +1332,15 @@ class FuncGen : public FuncAlloc<FuncGen> {
         inserts_.assign(1, {});
         uses_.build(f_);
         alloca_off_.assign(n, 0);
-        auto indexed = [&](const Inst* a) {
-            return optimized_ && any_of(uses_[a->id], [&](const Inst* u) {
-                return u->op == Op::Add && u->ty == Ty::I64 && u->ops[0] == a && u->ops[1] != a && u->ops[1]->op != Op::Const;
-            });
+        Vec<i8> idx_cache(n, -1), scale_cache(n, -1);
+        auto indexed = [&](const Inst* a) -> bool {
+            if (!optimized_) return false;
+            i8& c = idx_cache[a->id];
+            if (c < 0)
+                c = any_of(uses_[a->id], [&](const Inst* u) {
+                    return u->op == Op::Add && u->ty == Ty::I64 && u->ops[0] == a && u->ops[1] != a && u->ops[1]->op != Op::Const;
+                });
+            return c != 0;
         };
         auto made_in_place = [&](const Inst* i) {
             return (i->op == Op::Alloca && !indexed(i)) || !i->block
@@ -1399,12 +1411,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                         fold_reader(i, Fold::Address);
                     continue;
                 }
-                auto scales = [&](const Inst* s) {
-                    return s->op == Op::Shl && s->ops[1]->op == Op::Const && s->ops[0] != s && std::ranges::all_of(uses_[s->id], [&](const Inst* a) {
+                auto scales = [&](const Inst* s) -> bool {
+                    i8& c = scale_cache[s->id];
+                    if (c < 0) c = s->op == Op::Shl && s->ops[1]->op == Op::Const && s->ops[0] != s && std::ranges::all_of(uses_[s->id], [&](const Inst* a) {
                         return a->op == Op::Add && a->ty == Ty::I64 && a->ops[1] == s && a->ops[0] != s && !uses_[a->id].empty()
                             && skip_[a->ops[0]->id] == Fold::None
                             && std::ranges::all_of(uses_[a->id], [&](Inst* u) { return mem_user(u, a) && i64(access_log2(u)) == s->ops[1]->imm; });
                     });
+                    return c != 0;
                 };
                 if ((skip_[x->id] != Fold::None && !(skip_[x->id] == Fold::Index && scales(x))) || (base->op == Op::Alloca && skip_[base->id] != Fold::None)) continue;
                 Inst* scaled = scales(x) && (anywhere || sole_use(x, b)) ? x : nullptr;
@@ -1417,7 +1431,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             }
         for (Block* b : f_.blocks)
             for (Inst* g : b->insts) {
-                if (g->dead || g->op != Op::GlobalAddr || g->imm < 0 || tls_global(g)
+                if (g->dead || g->op != Op::GlobalAddr || g->func_addr || g->imm < 0 || tls_global(g)
                     || skip_[g->id] != Fold::None || uses_[g->id].size() != 1)
                     continue;
                 Inst* u = uses_[g->id][0];
@@ -1427,7 +1441,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         page_only_.assign(n, false);
         if (optimized_)
             for (Inst* g : insts_of(f_))
-                if (g->op == Op::GlobalAddr && !g->dead && g->imm >= 0 && !tls_global(g) && skip_[g->id] == Fold::None && !uses_[g->id].empty())
+                if (g->op == Op::GlobalAddr && !g->func_addr && !g->dead && g->imm >= 0 && !tls_global(g) && skip_[g->id] == Fold::None && !uses_[g->id].empty())
                     page_only_[g->id] = std::ranges::all_of(uses_[g->id], [&](const Inst* u) {
                         return mem_user(u, g) && access_bytes(u) <= mod_.globals[g->imm].align;
                     });
@@ -1638,7 +1652,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
             if (i->dead) continue;
             if (i->op == Op::Call) {
                 u32 n[3] = {};
-                for (Inst* o : i->ops) next_arg(in_v(o->ty), n);
+                for (usize k = 0; k < i->ops.size(); ++k) next_call_arg(i, k, n);
                 out_area = max<u64>(out_area, 8 * n[2]);
             }
         }
@@ -1859,6 +1873,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
             case Op::FConst: return a_.mov_imm(1, r, fp_bits(v->fimm, v->ty == Ty::F32));
             case Op::StrAddr: return data_addr(r, i32(v->imm), true);
             case Op::GlobalAddr:
+                if (v->func_addr) {
+                    out_.data.push_back({u32(a_.pos()), -1, 0, false, RelocKind::A64AdrPage21, v->callee});
+                    a_.ins(0x90000000u | r);
+                    out_.data.push_back({u32(a_.pos()), -1, 0, false, RelocKind::A64Lo12, v->callee});
+                    return a_.ins(add_imm(1, r, r, 0));
+                }
                 if (tls_global(v)) {
                     u32 t = LR;
                     if constexpr (target_os_macos) {
@@ -2438,7 +2458,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
         i32 global = -1;
     };
     bool paged(const Inst* g) const {
-        return g->op == Op::GlobalAddr && g->imm >= 0 && !tls_global(g)
+        return g->op == Op::GlobalAddr && !g->func_addr && g->imm >= 0 && !tls_global(g)
             && (skip_[g->id] == Fold::Remat || skip_[g->id] == Fold::Page);
     }
     Addr page(const Inst* g, i64 k) {
@@ -2955,9 +2975,10 @@ class FuncGen : public FuncAlloc<FuncGen> {
         save_before_call(i);
         Vec<PMove> moves;
         u32 n[3] = {};
-        for (Inst* o : i->ops) {
+        for (usize k = 0; k < i->ops.size(); ++k) {
+            Inst* o = i->ops[k];
             bool fp = in_v(o->ty);
-            i32 r = next_arg(fp, n);
+            i32 r = next_call_arg(i, k, n);
             if (r >= 0) {
                 moves.push_back({fp ? V + r : r, loc_of(o), o});
                 continue;
@@ -3156,6 +3177,19 @@ class FuncGen : public FuncAlloc<FuncGen> {
         switch (k) {
             case AsmOp::Trap: a_.ins(brk0() | 1000u << 5); break;
             case AsmOp::A64Word: a_.ins(u32(asm_arg(i))); break;
+            case AsmOp::Rbit: a_.ins(rbit(1, X0, X0)); break;
+            case AsmOp::VirtualTimer: a_.ins((arg ? 0xD53BE000u : 0xD53BE040u) | u32(X0)); break;
+            case AsmOp::Blob: {
+                const auto& bytes = mod_.strings[arg];
+                if (bytes.size() % 4) fatal("a64: the assembly in {} is not whole instructions", codegen_fn);
+                for (usize p = 0; p < bytes.size(); p += 4) {
+                    u32 w;
+                    std::memcpy(&w, bytes.data() + p, 4);
+                    a_.ins(w);
+                }
+                break;
+            }
+            case AsmOp::NakedBlob: return;
             case AsmOp::ClearCache: clear_cache(); break;
             case AsmOp::FrameAddr: a_.ins(mov_sp(X0, FP)); break;
             case AsmOp::ThreadPtr: target_os_macos ? thread_ptr(X0, S1) : a_.ins(mrs_tpidr(X0)); break;
@@ -4483,7 +4517,7 @@ struct ExecutableState {
 #pragma GCC diagnostic pop
 #endif
 
-Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) {}
+Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) { copies = true; }
 Executable::~Executable() { delete s_; }
 
 static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
@@ -4538,8 +4572,9 @@ static void emit_relocate(FuncCode& out, const StartFixups& need, u32 align) {
 
 void Executable::begin(IR::Module& m) {
     m_ = &m;
-    A64Asm& a = s_->entry.a;
     pie_output = target_os_macos || opts_.pie;
+    if (!opts_.emit_function.empty()) return;
+    A64Asm& a = s_->entry.a;
     Function* exit_fn = find_function(m, "__ftl_exit");
     s_->tcb = add_tcb_global(m);
     tls_bound = 64;
@@ -4552,6 +4587,11 @@ void Executable::begin(IR::Module& m) {
         m.globals.push_back(std::move(lse));
     }
     if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldstp(false, false, 3, 29, 30, SP, -48));
+            a.ins(ldstp(false, false, 2, 19, 20, SP, 16));
+            a.ins(ldst_uimm(3, 0, false, 21, SP, 32));
+        }
         for (u32 k = 0; k < 3; ++k) a.ins(mov_reg(1, 19 + k, k));
     } else {
         mov_addr(a, s_->entry.data, T0, s_->tcb, false, false);
@@ -4590,6 +4630,14 @@ void Executable::begin(IR::Module& m) {
         a.ins(ldst_uimm(2, 0, false, 5, T0, 0));
     }
     emit_call(s_->entry, m.main);
+    if constexpr (target_os_macos) {
+        if (native_libc) {
+            a.ins(ldst_uimm(3, 1, false, 21, SP, 32));
+            a.ins(ldstp(true, false, 2, 19, 20, SP, 16));
+            a.ins(ldstp(true, false, 1, 29, 30, SP, 48));
+            a.ins(ret());
+        }
+    }
     if (exit_fn) emit_call(s_->entry, exit_fn);
     a.ins(brk0());
 }
@@ -4604,12 +4652,113 @@ void Executable::take(IR::Function& f) {
     generate(&f, *m_, *code, opts_.optimize, target_os_macos || opts_.debug || opts_.frame_pointer);
 }
 
+bool Executable::take_copy(IR::Function& dup, const IR::Function& rep) {
+    const auto* r = static_cast<const FuncCode*>(rep.code);
+    if (!r) return false;
+    auto* c = new FuncCode;
+    c->a = r->a, c->data = r->data, c->calls = r->calls, c->code_words = r->code_words;
+    dup.code = c;
+    return true;
+}
+
+bool Executable::same_code(const IR::Function& a, const IR::Function& b) {
+    const FuncCode &x = *static_cast<const FuncCode*>(a.code), &y = *static_cast<const FuncCode*>(b.code);
+    auto df = [](const DataFix& r) { return std::tuple(r.at, r.kind, r.is_string, r.index, r.addend, r.func); };
+    auto cf = [](const CallFix& c) { return std::tuple(c.at, c.target); };
+    return x.a.code == y.a.code && x.code_words == y.code_words && std::ranges::equal(x.data, y.data, {}, df, df)
+        && std::ranges::equal(x.calls, y.calls, {}, cf, cf);
+}
+
 Executable::CodeFacts Executable::code_facts(const IR::Function& f) {
     return {u32(static_cast<const FuncCode*>(f.code)->a.pos()), 0, 0};
 }
 
+// Link ordinary C helpers within one cell. The host resolves the remaining
+// calls and data addresses against the running session before publication.
+static void write_c_cell(const char* path, IR::Module& m, StringView name) {
+    Vec<Unique<FuncCode>> owned;
+    Vec<IR::Function*> pending;
+    for (auto* f : m.funcs) {
+        auto* code = static_cast<FuncCode*>(f->code);
+        owned.emplace_back(code);
+        if (!f->is_runtime && f->name == name && code && !code->a.code.empty()) pending.push_back(f);
+    }
+    if (pending.size() != 1) fatal("expected one definition of '{}'", name);
+    pending[0]->text_pos = 0;
+    A64Asm text;
+    for (usize i = 0; i < pending.size(); ++i) {
+        auto* f = pending[i];
+        const auto& code = *static_cast<FuncCode*>(f->code);
+        u32 base = u32(text.pos());
+        text.code.insert(text.code.end(), code.a.code.begin(), code.a.code.end());
+        if (!code.code_words.empty()) fatal("unsupported jump table in a live cell");
+        for (const auto& c : code.calls) {
+            if (c.target->is_runtime || c.target->undefined || !c.target->code) continue;
+            if (c.target->text_pos == -1) {
+                c.target->text_pos = -2;
+                pending.push_back(c.target);
+            }
+        }
+        for (const auto& d : code.data) {
+            // The host loads the full address at ADRP, leaving the low offset zero.
+            if (d.kind == RelocKind::A64Lo12) continue;
+            if (d.kind != RelocKind::A64AdrPage21) fatal("unsupported live data reference");
+            if (d.is_string) {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (unsigned char ch : m.strings[d.index]) std::printf("%02x", unsigned(ch));
+                std::puts("00");
+                continue;
+            }
+            i32 index = d.index < 0 ? f->local_const_globals[-1 - d.index] : d.index;
+            const auto& g = m.globals[index];
+            if (g.name == ".LCV") {
+                std::printf("literal %u %lld ", base + d.at, (long long)d.addend);
+                for (u8 ch : g.data) std::printf("%02x", unsigned(ch));
+                std::puts("");
+            } else {
+                std::printf("data %u %lld %s\n", base + d.at, (long long)d.addend, g.name.c_str());
+            }
+        }
+        f->text_pos = base;
+    }
+    for (auto* f : pending) {
+        for (const auto& c : static_cast<FuncCode*>(f->code)->calls) {
+            u32 at = u32(f->text_pos) + c.at;
+            if (c.target->text_pos < 0) {
+                // Include the caller's range so a host callback can verify its return address.
+                const auto& body = static_cast<FuncCode*>(f->code)->a.code;
+                std::printf("call %u %s %u %u %s\n", at, c.target->name.c_str(), u32(f->text_pos),
+                            u32(body.size() * 4), f->name.c_str());
+                continue;
+            }
+            i64 off = c.target->text_pos - at;
+            // Preserve BL versus a tail branch (B).
+            text.set(at, text.at(at) >> 31 ? bl(off) : b(off));
+        }
+    }
+    for (auto* f : m.funcs) f->code = nullptr;
+    write_output_file(path, {StringView(reinterpret_cast<const char*>(text.code.data()), text.pos())}, false);
+}
+
 void Executable::write(const char* path) {
     IR::Module& m = *m_;
+    if (c_cell) return write_c_cell(path, m, opts_.emit_function);
+    if (!opts_.emit_function.empty()) {
+        Unique<FuncCode> selected;
+        for (auto* f : m.funcs) {
+            Unique<FuncCode> code(static_cast<FuncCode*>(f->code));
+            f->code = nullptr;
+            if (f->is_runtime || f->name != opts_.emit_function || !code || code->a.code.empty()) continue;
+            if (selected) fatal("ambiguous function '{}'", opts_.emit_function);
+            selected = std::move(code);
+        }
+        if (!selected) fatal("no emitted function '{}'", opts_.emit_function);
+        if (!selected->calls.empty()) fatal("'{}' requires a call relocation", opts_.emit_function);
+        if (!selected->data.empty() || !selected->code_words.empty()) fatal("'{}' requires a data relocation", opts_.emit_function);
+        const auto& bytes = selected->a.code;
+        write_output_file(path, {StringView(reinterpret_cast<const char*>(bytes.data()), bytes.size() * 4)}, false);
+        return;
+    }
     LinkImage link;
     link.tcb = s_->tcb;
     link.debug = opts_.debug, link.input = opts_.input, link.cxx = opts_.cxx;
@@ -4618,9 +4767,9 @@ void Executable::write(const char* path) {
     Vec<u32> text = std::move(s_->entry.a.code);
     auto add = [&](usize base, const Vec<DataFix>& data, const Vec<CallFix>& calls, const IR::Function* f) {
         for (const DataFix& d : data) {
-            i32 index = d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
+            i32 index = d.func ? -1 : d.index < 0 && !d.is_string ? f->local_const_globals[-1 - d.index] : d.index;
             link.relocs.push_back({u32(base + d.at), d.kind,
-                                   d.is_string, index, d.addend});
+                                   d.is_string, index, d.addend, d.func});
         }
         for (const CallFix& c : calls)
             link.relocs.push_back({u32(base + c.at), RelocKind::A64Call26, false, -1, 0, c.target});
