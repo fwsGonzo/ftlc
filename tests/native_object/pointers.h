@@ -18,6 +18,7 @@ extern const Vec3 shared_corner;
 void count_shared(void);
 int call_named(int v);                                  // calls named_twice, that the program exports
 int named_twice(int v);
+extern __attribute__((weak)) void nowhere(int);         // defined by nobody
 
 typedef Counters (*Block)(void* cpu, uint64_t count, uint64_t max, uint64_t pc);
 typedef struct {

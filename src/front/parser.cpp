@@ -290,7 +290,8 @@ Program Parser::run() {
         for (Func* f : func_by_id_) {
             bool c_name = f->extern_c || f->c_linkage == 1 || !(cxx() || unit_langs_);
             if ((f->cls && !f->is_static) || (f->runtime && !f->c_runtime) || inactive_inline_target(f)) continue;
-            if (f->body || (c_name && !f->runtime && !f->ty->variadic)) prog_.roots.push_back(f);
+            // (An undefined weak function's address is null.)
+            if (f->body || (c_name && !f->runtime && !f->ty->variadic && !(f->attrs & FnAttr::Weak))) prog_.roots.push_back(f);
         }
     }
     return std::move(prog_);
