@@ -15,6 +15,8 @@ long many(long, long, long, long, long, long, long, long);
 int (*tripler())(int);
 struct Table {
     double (*half)(double);
+    long (*many)(long, long, long, long, long, long, long, long);
+    int (*image)(unsigned, int, int, int, int, int, int, unsigned, unsigned, const void*);
 };
 void fill(Table*);
 }
@@ -38,6 +40,9 @@ int main(int argc, char**) {
     fill(&table);
     if (tripler()(14) != 42 || table.half(3) != 1.5)
         return 6;
+    int ten = 10;
+    if (table.many(1, 2, 3, 4, 5, 6, 7, 8) != 204 || table.image(1, 2, 3, 4, 5, 6, 7, 8, 9, &ten) != 385)
+        return 8;
     if (exchange_value(88) != 7)
         return 3;
     local.value = -1;

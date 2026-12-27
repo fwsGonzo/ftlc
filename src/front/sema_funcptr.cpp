@@ -1782,7 +1782,8 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-        bool from_data = dynamic_loading || native_object || fp_raw_.contains(sk);
+        bool native_code = dynamic_loading || native_object;
+        bool from_data = native_code || fp_raw_.contains(sk);
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
         if (info.built_fns == fns.size() && info.built_cls == cls.size() && info.built_raw == from_data
@@ -1889,7 +1890,7 @@ bool Parser::build_fn_dispatchers() {
                 raw &= word(p);
                 ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
             }
-            raw &= ints <= (dynamic_loading ? 15 : 5) && floats <= 8;
+            raw &= ints <= (native_code ? 15 : 5) && floats <= 8;
             if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
             i64 span = 0;
             for (Func* f : *all) span = max(span, func_ids_[f]);
@@ -1962,7 +1963,7 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
-            if (dynamic_loading && !info.wrapper)
+            if (native_code && !info.wrapper)
                 to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;
             Expr* zero = info.fty->base->kind == TypeKind::Ref ? int_lit(0, ptr(info.fty->base->base), loc)

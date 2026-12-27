@@ -52,12 +52,20 @@ int (*tripler(void))(int) {
 }
 struct Table {
     double (*half)(double);
+    long (*many)(long, long, long, long, long, long, long, long);
+    int (*image)(unsigned, int, int, int, int, int, int, unsigned, unsigned, const void*);
 };
+static int image(unsigned a, int b, int c, int d, int e, int f, int g, unsigned h, unsigned i, const void* p) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i + 10 * *(const int*)p;
+}
+long many(long a, long b, long c, long d, long e, long f, long g, long h);
 static double half(double x) {
     return x / 2;
 }
 void fill(struct Table* t) {
     t->half = half;
+    t->many = many;
+    t->image = image;
 }
 long many(long a, long b, long c, long d, long e, long f, long g, long h) {
     return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8;
