@@ -639,6 +639,17 @@ int renameat(int adir, const char* a, int bdir, const char* b) { return renameat
 int access(const char* path, int mode) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_faccessat, -100L, (long)path, mode)); }
 int stat(const char* path, struct stat* st) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_newfstatat, -100L, (long)path, (long)st, 0)); }
 int lstat(const char* path, struct stat* st) { return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_newfstatat, -100L, (long)path, (long)st, 0x100)); }
+struct statx_timestamp { long tv_sec; unsigned tv_nsec; int __pad; };
+struct statx {
+  unsigned stx_mask, stx_blksize; unsigned long stx_attributes; unsigned stx_nlink, stx_uid, stx_gid;
+  unsigned short stx_mode, __pad0; unsigned long stx_ino, stx_size, stx_blocks, stx_attributes_mask;
+  struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+  unsigned stx_rdev_major, stx_rdev_minor, stx_dev_major, stx_dev_minor; unsigned long stx_mnt_id;
+  unsigned stx_dio_mem_align, stx_dio_offset_align; unsigned long __pad1[12];
+};
+int statx(int dir, const char* path, int flags, unsigned mask, struct statx* st) {
+  return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_statx, dir, (long)path, (long)flags, (long)mask, (long)st));
+}
 int utimensat(int dirfd, const char* path, const struct timespec* times, int flags) {
   return (int)__ftl_sysret(__builtin_syscall(__FTL_NR_utimensat, dirfd, (long)path, (long)times, flags));
 }

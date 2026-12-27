@@ -149,6 +149,7 @@
 #define __FTL_NR_renameat2              __FTL_NR_ARCH(316, 276)
 #define __FTL_NR_getrandom              __FTL_NR_ARCH(318, 278)
 #define __FTL_NR_memfd_create           __FTL_NR_ARCH(319, 279)
+#define __FTL_NR_statx                  __FTL_NR_ARCH(332, 291)
 #define __FTL_NR_pidfd_open             __FTL_NR_ARCH(434, 434)
 #define __FTL_NR_fchownat               __FTL_NR_ARCH(260, 54)
 #define __FTL_NR_setuid                 __FTL_NR_ARCH(105, 146)
