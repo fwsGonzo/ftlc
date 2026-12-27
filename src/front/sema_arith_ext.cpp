@@ -391,6 +391,7 @@ Type* Parser::bitint_type(u32 n, bool uns) {
         t->ptr_cache = nullptr;
         t->unq = t->quals = nullptr;
         t->bitw = u16(n);
+        if (n > 64) t->align = target_wide_bitint_align;
     }
     return t;
 }
@@ -995,6 +996,7 @@ void Parser::open_punned_fields(const StructDef* a, const StructDef* b) {
 }
 
 Expr* Parser::cast_full(Expr* e, Type* to, bool expl) {
+    e = atomic_value(e);
     if (to->kind == TypeKind::Void && (e->ty == to || (e->ty->is_scalar() && e->kind != ExprKind::FuncRef)))
         return e->ty == to ? e : un(ExprKind::Cast, to, e);
     if (e->ty->bf_of() && e->ty != to && same_type(e->ty, to)) [[unlikely]]
@@ -1313,6 +1315,7 @@ bool Parser::lvalue_operand(const Expr* e) {
 }
 
 Expr* Parser::convert_arg(Expr* e, Type* to) {
+    e = atomic_value(e);
     if (e->ty == to && to->is_integer() && !to->mem_of && e->kind != ExprKind::InitList) return cast(e, to);
     if (comma_func_ref(e)) [[unlikely]]
         return comma(e->a, convert_arg(e->b, to));
@@ -1521,6 +1524,7 @@ Expr* Parser::materialize(Expr* e) {
 }
 
 Expr* Parser::condition(Expr* e) {
+    e = atomic_value(e);
     if (is_cplx(e->ty))
         return cplx_binary(ExprKind::Ne, e, int_lit(0, int_type, e->loc), e->loc);
     if (is_sf(e->ty)) return sf_binary(ExprKind::Ne, e, sf_const(e->ty, {}, e->loc), e->loc);

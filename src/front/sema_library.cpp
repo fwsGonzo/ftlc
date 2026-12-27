@@ -3060,9 +3060,9 @@ Expr* Parser::c_atomic(StringView name, SrcLoc loc) {
     if (!p->ty->is_ptr()) fatal(loc, "{}: expected a pointer", name);
     Var* pv = new_temp(p->ty, loc);
     Expr* seq = assign(var_ref(pv, loc), p);
-    auto obj = [&]() { return deref(var_ref(pv, loc), loc); };
     Type* t = p->ty->base;
     for (Type* u = nullptr; u != t;) u = t, t = Types::unqual(unqualified_type(unqualified_type(t, true), false));
+    auto obj = [&]() { return un(ExprKind::Deref, t, cast(var_ref(pv, loc), ptr(t))); };
     if (kind == TestAndSet || kind == Clear) t = char_type;
     Type* vt = t;
     if (t->is_float() && kind != FetchOp && kind != OpFetch) t = t->size == 4 ? int_type : long_type;
@@ -3154,11 +3154,12 @@ Expr* Parser::c_atomic(StringView name, SrcLoc loc) {
             e = comma(e, rt_call(HookId::rt_atomic_unlock, {cast(var_ref(pv, loc), ptr(void_type))}, loc));
             return result ? comma(e, result) : cast(e, void_type);
         };
-        auto plain = [&] { return deref(cast(var_ref(pv, loc), ptr(t)), loc); };
+        auto at_plain = [&](Expr* to) { return un(ExprKind::Deref, t, cast(to, ptr(t))); };    // not _Atomic: the lock is held
+        auto plain = [&] { return at_plain(var_ref(pv, loc)); };
         Override no_relock(atomic_copy_off_, true);
         if (kind == Load && by_ptr) {
             Expr* to = first(rvalue(arg_at(a, 1)));
-            return locked(assign(deref(to, loc), plain()), nullptr);
+            return locked(assign(at_plain(to), plain()), nullptr);
         }
         if (kind == Load) {
             Var* o = new_temp(t, loc);
@@ -3174,7 +3175,7 @@ Expr* Parser::c_atomic(StringView name, SrcLoc loc) {
             Var* o = new_temp(t, loc);
             Expr* b = comma(assign(var_ref(o, loc), plain()), assign(plain(), v));
             if (!by_ptr) return locked(b, var_ref(o, loc));
-            b = comma(b, assign(deref(to, loc), var_ref(o, loc)));
+            b = comma(b, assign(at_plain(to), var_ref(o, loc)));
             return locked(b, nullptr);
         }
         if (kind == CasBool) {
@@ -4263,6 +4264,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         Type* t = type_name();
         expect(Tok::RParen);
         if (t->kind == TypeKind::Void) fatal(loc, "second argument to 'va_arg' is of incomplete type 'void'");
+        Expr* sizes = type_name_effects(t, loc);
         bool two = (is_sf(t) && t->size == 16) || is_i128(t);
         i64 step = two ? 16 : 8;
         if (!cxx() && t->is_struct() && t->size > 8) step = (t->size + 7) / 8 * 8;
@@ -4281,7 +4283,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
         }
         if (cxx() && t->is_class() && !(t->is_struct() && t->size <= 8))
             return deref(deref(cast(p, ptr(ptr(t))), loc), loc);
-        return pun(deref(cast(p, ptr(t)), loc));
+        return comma(sizes, pun(deref(cast(p, ptr(t)), loc)));
     }
     if (name == "__builtin_bit_cast" && peek(1).kind == Tok::LParen) {
         next();

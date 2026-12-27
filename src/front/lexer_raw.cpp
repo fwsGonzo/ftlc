@@ -1814,12 +1814,12 @@ struct RawLexer {
             usize k = sp.size();
             while (k > 0 && StringView(odd_suffix == 2 ? "uUlLfF" : "uUlLzZ").find(sp[k - 1]) != StringView::npos) --k;
             if (odd_suffix == 2) fatal(loc, "invalid suffix \"{}\" on floating constant", sp.substr(k));
-            warning(Warn::InvalidNumberLiteral, loc, "invalid suffix \"{}\" on integer constant", sp.substr(k));
+            permerror(Warn::InvalidNumberLiteral, loc, "invalid suffix \"{}\" on integer constant", sp.substr(k));
         }
         if (no_digits == 'e' && !bad_digit && !bad_suffix)
-            warning(Warn::InvalidNumberLiteral, loc, "exponent has no digits in '{}'", sp);
+            permerror(Warn::InvalidNumberLiteral, loc, "exponent has no digits in '{}'", sp);
         else if (no_digits && !bad_digit && !bad_suffix)
-            warning(Warn::InvalidNumberLiteral, loc, "numeric literal '{}' has no digits after its prefix", sp);
+            permerror(Warn::InvalidNumberLiteral, loc, "numeric literal '{}' has no digits after its prefix", sp);
     }
 
     [[gnu::noinline]] u32 short_miss(const char* s, u32 n, ShortName& e, u64 lo, u64 hi) const {

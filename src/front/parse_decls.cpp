@@ -902,21 +902,7 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                             base = visible_func_type(e->fn);
                         if (e->kind == ExprKind::Var && !vla_types_.empty())
                             if (auto it = vla_types_.find(e->var); it != vla_types_.end()) base = it->second;
-                        if (!cxx() && (base->kind == TypeKind::Array || base->is_ptr()) && has_effects(e)) {
-                            Type* top = nullptr;
-                            Type** link = &top;
-                            for (Type* t = base; t->kind == TypeKind::Array || (t->is_ptr() && !t->cv); t = t->base) {
-                                Type* c = arena().make<Type>();
-                                *c = *t;
-                                c->ptr_cache = c->quals = nullptr;
-                                *link = c, link = &c->base;
-                                if (t->kind == TypeKind::Array && t->vla()) {
-                                    c->set_vla(comma(e, t->vla()));
-                                    base = top;
-                                    break;
-                                }
-                            }
-                        }
+                        if (!cxx() && has_effects(e)) base = evaluated_with_size(base, e);
                     }
                     expect(Tok::RParen);
                     continue;
@@ -2172,6 +2158,10 @@ Type* Parser::enum_spec(StructDef* owner) {
             hi = consts.empty() ? lv : max(hi, lv);
             big |= lv > 0x7fffffffLL || lv < -0x80000000LL;
             if (!cxx() && !fixed && big) enum_ty = lo < 0 ? long_type : hi <= 0xffffffffLL ? uint_type : ulong_type;
+            if (!cxx() && !in_runtime() && id.sym < table_.size() && !table_[id.sym].empty()
+                && (contains(consts, id.sym) || !tu_main_lines_))
+                if (const Entry& was = table_[id.sym].back(); was.kind == EntryKind::EnumConst && !was.rt && was.depth == depth())
+                    fatal(id.loc(), "redefinition of '{}'", interner().name(id.sym));
             consts.push_back(id.sym);
             if (!cxx()) c_enum_values.push_back(v);
             if (cxx()) scope.push_back({id.sym, v});
@@ -4827,6 +4817,22 @@ void Parser::using_declaration() {
             if (u32 sym = peek(end).sym; !interner().in_base(sym) && !name_class(sym)
                 && !lookup_q(-2, sym) && !is_concept_sym(sym) && !unsupported_name(interner().name(sym)))
                 error(peek(end).loc(), "no member '{}' in namespace 'std'", interner().name(sym));
+        usize at = end + (is_ident(S_ranges, end) && peek(end + 1).kind == Tok::ColonColon && is_ident(S_views, end + 2) ? 2 : 0);
+        if (q == -2 && cxx() && !in_runtime() && (is_ident(S_ranges, at) || is_ident(S_views, at))
+            && peek(at + 1).kind == Tok::ColonColon && peek(at + 2).kind == Tok::Ident
+            && (peek(at + 3).kind == Tok::Semi || peek(at + 3).kind == Tok::Comma)) {
+            u32 sym = peek(at + 2).sym;
+            String n(interner().name(sym));
+            auto known = [&](const char* pre) {
+                i64 id = interner().find(pre + n);
+                return id >= 0 && interner().in_base(u32(id));
+            };
+            //@names-reported
+            bool lib = known("__ranges_") || known("__views_") || known("__ftl_");
+            //@end
+            if (!lib && !interner().in_base(sym) && !name_class(sym) && !unsupported_name(n))
+                error(peek(at + 2).loc(), "no member '{}' in namespace 'std::{}'", n, interner().name(peek(at).sym));
+        }
         if (q == -2 && depth() == 0 && !cur_ns_ && peek(end).kind == Tok::Ident) global_lib_usings_.insert(peek(end).sym);
         if (q == -2 && more && peek(end).kind == Tok::Ident) {
             pos_ += end + 2;
@@ -7220,6 +7226,20 @@ void Parser::declare_params(Func* f, ListRef<Var*> params, const Var* lambda_sel
     declare_packs(f->pack_syms());
 }
 
+// The operand of a typeof is evaluated if its type has a size computed at run time: together with the first such size.
+Type* Parser::evaluated_with_size(Type* t, Expr* e) {
+    if (!t->is_ptr() && t->kind != TypeKind::Array) return t;
+    Expr* size = t->kind == TypeKind::Array ? t->vla() : nullptr;
+    Type* base = size ? t->base : evaluated_with_size(t->base, e);
+    if (base == t->base && !size) return t;
+    Type* c = arena().make<Type>();
+    *c = *t;
+    c->ptr_cache = c->quals = nullptr;
+    c->base = base;
+    if (size) c->set_vla(comma(e, size));
+    return c;
+}
+
 void Parser::function_body(Func* f, Vec<Var*>& params) {
     if (!f->def_loc.line) f->def_loc = peek().loc();
     if (f->runtime && !in_runtime()) f->user_def = true;
@@ -7234,20 +7254,17 @@ void Parser::function_body(Func* f, Vec<Var*>& params) {
     Vec<Stmt*> pre;
     if (!cxx())
         for (Var* p : params) {
-            if (!param_size_effects_.empty())
-                if (auto it = param_size_effects_.find(p); it != param_size_effects_.end()) {
-                    pre.push_back(expr_stmt(cast(it->second, void_type), it->second->loc));
-                    param_size_effects_.erase(it);
-                }
-            if (p->ty->is_ptr() && has_vla(p->ty->base))
-                if (Expr* e = freeze_vla_bounds(p->ty, f->loc)) pre.push_back(expr_stmt(e, f->loc));
+            if (auto it = param_size_effects_.find(p); it != param_size_effects_.end()) {
+                pre.push_back(expr_stmt(cast(it->second, void_type), it->second->loc));
+                param_size_effects_.erase(it);
+            }
+            if (Expr* sizes = p->ty->is_ptr() ? freeze_vla_bounds(p->ty, f->def_loc) : nullptr)
+                pre.push_back(expr_stmt(sizes, f->def_loc));
         }
     if (wall_ && cxx() && !f->lazy && !in_runtime() && warn_on(Warn::UseAfterMove)) body_at_[f] = pos_;
     f->body = f->attrs & FnAttr::Naked ? naked_body(f) : function_block(depth());
-    if (!pre.empty()) {
-        if (f->body->kind == StmtKind::Block)
-            f->body->list().insert(f->body->list().begin(), pre.begin(), pre.end());
-    }
+    if (!pre.empty() && f->body->kind == StmtKind::Block)
+        f->body->list().insert(f->body->list().begin(), pre.begin(), pre.end());
     if (f->ty->base == auto_ret_ || f->ty->base == auto_ref_ret_ || f->ty->base == decltype_auto_ret_)
         f->ty->base = void_type;
     pop_scope();
@@ -7307,6 +7324,7 @@ Stmt* Parser::function_block(u32 fn_depth) {
     if (nrvo_flag_)
         b->list().insert(b->list().begin(), expr_stmt(assign(var_ref(nrvo_flag_, {}), int_lit(nrvo ? 1 : 0, int_type)), {}));
     if (checked) [[unlikely]] b = contract_body_end(checked, b);
+    if (fn_ && !in_runtime()) fn_->end_line = toks_[pos_ - 1].line;
     leave_bodies(outer_bodies_.size() - 1);
     return b;
 }

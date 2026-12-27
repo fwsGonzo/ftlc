@@ -1,0 +1,36 @@
+# Programs of tests/corpus that FTLC fails (tests/corpus.sh), at -O0 and at -O2: the first error, or "other output".
+# Some are features that it does not support, others are bugs (docs/known-bugs.md has those looked into).
+attributes.c: cannot convert 'int*' to 'union __anon_struct'
+bitint.c: FTLC does not support __int128 bit-fields
+bitint_field_layout.c: FTLC does not support __int128 bit-fields
+bug_torture.c: other output
+complex.c: other output
+file_scope_asm.c: assembly: 'len' is not defined: include its header in one of the C files
+float128_math.c: 'sinf128(__ftl_f128&)' is declared but never defined
+gnu_vector_operators.c: too many initializers
+inline_asm.c: cannot assemble this inline assembly: undefined label 'glob' (symbols are not supported by FTLC yet) in "movl glob(%%rip), %0
+long_double_math.c: other output
+ms_struct_layout.c: FTLC does not support the Microsoft layout of bit-fields (the `ms_struct` attribute and #pragma)
+naked_functions.c: cannot assemble this asm in a naked function: undefined label 'helper' (symbols are not supported by FTLC yet)
+old_style_functions.c: other output
+own_struct_tags.c: incompatible pointer types: 'struct flock*' to 'struct flock*'
+weakref.c: 'f4(int)' is declared but never defined
+x86_asm_structs.c: a function defined by asm cannot take a class by value
+x86_gnu_vectors.c: invalid operands 'struct __m128' and 'struct __m128' to binary 'operator<'
+x86_insertps_memory.c: use of undeclared identifier '_MM_PICK_OUT_PS'
+x86_intrinsics.c: use of undeclared identifier '_tzcnt_u16'
+x86_intrinsics_sha.c: use of undeclared identifier '_tzcnt_u16'
+cxx/attributes_before_constructor_template.cpp: member reference type 'const KV* const' is a pointer
+cxx/constants_captured.cpp: other output
+cxx/const_prvalues.cpp: other output
+cxx/coroutine_statements.cpp: other output
+cxx/declaration_or_value.cpp: expected ')' but found '('
+cxx/empty_bases_after_captures.cpp: static assertion failed
+cxx/empty_pack_as_initializer.cpp: expected ')' but found '('
+cxx/lib-guides.cpp: dereferencing 'void*'
+cxx/lib-names.cpp: use of undeclared identifier 'sort'
+cxx/lib-stdfloat.cpp: static assertion failed
+cxx/ordering_with_alias_of_trait.cpp: no type named 'value_type' in 'buf<char>'
+cxx/template_template_redeclared.cpp: call to 'get' is ambiguous
+cxx/units_inline.cpp: other output
+cxx/vector_bool_reference.cpp: static assertion failed

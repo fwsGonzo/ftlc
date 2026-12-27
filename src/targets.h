@@ -143,7 +143,8 @@ inline constexpr bool target_fp_to_int_saturates = per_arch(false, true, false, 
 inline constexpr bool target_has_overflow_flags = per_arch(true, true, true, false);
 inline constexpr bool target_floats_in_own_registers = per_arch(false, true, false, false);
 inline constexpr bool target_has_two_word_return = per_arch(true, true, true, true);
-inline constexpr bool target_bitfields_aapcs = per_arch(false, true, false, false);
+inline constexpr bool target_bitfields_aapcs = per_arch(false, true, false, false) && !target_os_macos;
+inline constexpr u32 target_wide_bitint_align = per_arch(8, 16, 16, 16);
 inline constexpr bool target_aggregates_word_aligned = per_arch(false, true, true, false);
 // File-scope asm with code, naked functions and .s files.
 inline constexpr bool target_has_assembler = per_arch(true, false, true, false);

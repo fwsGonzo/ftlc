@@ -468,6 +468,7 @@ struct Function {
     i32 address_arg = -1;   // of an undefined function: calls go to the address in this word of its stack arguments
     Function* alias_of = nullptr;
     u32 alias_off = 0;
+    u32 end_line = 0;
     String section;
     u64 written_params = ~u64{0};
     u64 target_isa = 0;

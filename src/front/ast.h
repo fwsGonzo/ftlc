@@ -711,6 +711,7 @@ struct Func {
     u32 inline_unit = 0;
     SrcLoc loc;
     SrcLoc def_loc{};
+    u32 end_line = 0;
     ThinVec<Var*> locals;
     Func* used_from = nullptr;
     Func* queued_by = nullptr;
@@ -751,7 +752,7 @@ struct Func {
     }
 };
 
-static_assert(sizeof(void*) != 8 || sizeof(Func) == 264);
+static_assert(sizeof(void*) != 8 || sizeof(Func) == 272);
 
 inline MethodList::AllIter& MethodList::AllIter::operator++() {
     for (m = m ? m->next_overload : nullptr; !m && !(++it == End{});) m = *it;
