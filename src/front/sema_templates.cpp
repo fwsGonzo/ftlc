@@ -1602,8 +1602,7 @@ void Parser::specialization() {
         bool is_union = is_ident(S_union);
         next();
         u32 tn = next().sym;
-        const Entry* e = class_qual_ns_ >= 0 ? lookup_in(u32(class_qual_ns_), tn) : nullptr;
-        if (!e && !class_qual_tmpl_) e = lookup(tn);
+        const Entry* e = specialized_template(tn);
         if (!class_qual_tmpl_ && (!e || e->kind != EntryKind::Template))
             fatal(toks_[pos_ - 1].loc(), "'{}' is not a class template", String(interner().name(tn)));
         TemplateDef* td = class_qual_tmpl_ ? class_qual_tmpl_ : static_cast<TemplateDef*>(e->p);
@@ -1713,6 +1712,19 @@ void Parser::specialization() {
     spec_pending_ = true;
     top_level();
     spec_pending_ = false;
+}
+
+// What a specialization's name stands for, after skip_class_qualifier.
+const Entry* Parser::specialized_template(u32 name) {
+    if (class_qual_ns_ >= 0)
+        if (const Entry* e = lookup_in(u32(class_qual_ns_), name)) return e;
+    if (class_qual_tmpl_) return nullptr;
+    // (In `std`, a user's function `hash` does not hide std::hash.)
+    if ((class_qual_ns_ == -2 || (in_user_std_ && !cur_ns_)) && !in_runtime())
+        if (const Entry* e = lookup_q(-2, name);
+            e && e->kind == EntryKind::Template && static_cast<TemplateDef*>(e->p)->is_class)
+            return e;
+    return lookup(name);
 }
 
 void Parser::skip_class_qualifier() {
@@ -2273,8 +2285,7 @@ void Parser::template_decl(TemplateDef* pre) {
         }
     if ((is(Tok::KwClass) || is(Tok::KwStruct) || is_ident(S_union)) && peek(1).kind == Tok::Ident && peek(2).kind == Tok::Lt
         && !elaborated_template_id(pos_)) {
-        const Entry* e = class_qual_ns_ >= 0 ? lookup_in(u32(class_qual_ns_), peek(1).sym) : nullptr;
-        if (!e && !class_qual_tmpl_) e = lookup(peek(1).sym);
+        const Entry* e = specialized_template(peek(1).sym);
         if (!class_qual_tmpl_ && (!e || e->kind != EntryKind::Template || !static_cast<TemplateDef*>(e->p)->is_class))
             fatal(peek(1).loc(), "'{}' is not a class template", String(interner().name(peek(1).sym)));
         TemplateDef* primary = class_qual_tmpl_ ? class_qual_tmpl_ : static_cast<TemplateDef*>(e->p);

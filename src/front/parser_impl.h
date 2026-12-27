@@ -2075,6 +2075,7 @@ class Parser {
         }
     }
     void skip_class_qualifier();
+    const Entry* specialized_template(u32 name);
     TemplateDef* class_qual_tmpl_ = nullptr;
     bool tuple_like(Type* t, u8 cv = 0);
     bool lib_tuple_like(Type* t) const;
