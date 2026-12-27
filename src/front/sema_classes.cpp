@@ -5262,7 +5262,9 @@ Expr* Parser::make_init_list(Type* il_ty, Expr* list, SrcLoc loc) {
 }
 
 Expr* Parser::no_explicit_ctor(Expr* c, Type* cls, SrcLoc loc) {
-    if (c && last_ctor_ && last_ctor_->is_explicit && cxx())
+    // (The last constructor can be a member's: that of its default initializer.)
+    if (c && last_ctor_ && last_ctor_->is_explicit && cxx()
+        && (!last_ctor_->cls || !cls->is_struct() || last_ctor_->cls->sd == cls->sd))
         fatal(loc, "converting to '{}' from initializer list would use explicit constructor", Types::display(cls));
     return c;
 }
