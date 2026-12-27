@@ -1680,6 +1680,8 @@ void Parser::end_translation_unit() {
         if (!group_tags_.empty()) tu_tag_pos_.erase(t);
     }
     if (group_tags_.empty()) tu_tag_pos_.clear();
+    for (auto& [key, t] : tu_covered_tags_) tags_[key] = t;
+    tu_covered_tags_.clear();
     tu_local_.clear();
     for (TemplateDef* ps : tu_partials_) ps->other_unit = true;
     tu_partials_.clear();

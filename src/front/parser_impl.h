@@ -2944,6 +2944,7 @@ class Parser {
     void unit_funcs_end();
     Func* unhide_func(u32 name, Type* ty, const ParamCv& pcv);
     Vec<Pair<u32, Type*>> tu_tags_;
+    Vec<Pair<u32, Type*>> tu_covered_tags_;   // headers' classes, while a file has its own of the name
     Vec<Pair<u32, void*>> group_local_;
     Vec<Pair<u32, Var*>> header_statics_;
     Vec<Pair<u32, Type*>> group_tags_;

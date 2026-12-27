@@ -1566,6 +1566,16 @@ Type* Parser::struct_spec() {
             replaced_class_ = slot;   // (each unit has its own: the header reads differently there)
             slot = nullptr;
         }
+    // A file's own class, named like one in a header that only other files read: it is the class until the file ends.
+    if (view_filter_ && cxx() && slot && !anon && depth() == 0 && class_body_depth_ == 0 && !nested_outer_ && defines
+        && tu_main_lines_ && in_tu_main(loc) && slot->is_struct() && slot->sd->complete && slot->sd->def_pos >= user_start_
+        && slot->sd->def_unit != tu_count_ && view_hides(slot))
+        if (usize k = tu_first_difference(slot->sd->def_pos, pos_); k != SIZE_MAX) {
+            odr_differs(slot->sd->def_pos, k, name, loc);
+            tu_covered_tags_.push_back({key, slot});
+            replaced_class_ = slot;
+            slot = nullptr;
+        }
     if (cxx() && !slot && !anon && tu_main_lines_ && !defines && depth() == 0 && !nested_outer_ && !in_runtime()
         && !in_tu_main(loc))
         if (auto prev = tu_prev_tags_.find(key); prev != tu_prev_tags_.end() && prev->second.pos != SIZE_MAX
