@@ -3051,6 +3051,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             parse_setup.line_reads = &plan.line_reads;
             parse_setup.unit_reads = &plan.unit_read_sets;
             parse_setup.exact_reads = &plan.unit_exact_reads;
+            parse_setup.unit_quoted = &plan.unit_quoted;
             spliced = scan_text(src), spliced_known = true;
             u32 line = 1;
             usize at = 0;

@@ -1786,6 +1786,8 @@ struct Preprocessor {
                             [&](const char* n, i64 v) { int_macro(n, v); });
     }
     void define_header_macros(StringView header) {
+        if (share && (header == "iomanip" || header == "filesystem" || header == "bits/stdc++.h"))
+            open_reads.empty() ? void(unit_quoted = true) : reads_quoted.push_back(open_reads.back().n);
         Vec<u32> syms;
         auto names = [&](StringView t, StringView stop) {
             for (usize at = 0; at < t.size();) {
@@ -4234,6 +4236,8 @@ struct Preprocessor {
     UnorderedMap<u64, bool> same_value;
     UnorderedMap<u32, u32> unit_read_of;
     UnorderedSet<u32> unit_files, unit_reads_all;
+    Vec<u32> reads_quoted;   // the reads that include a header with std::quoted
+    bool unit_quoted = false;
     Vec<u8> pragma_once;
     Vec<u32> ns_open;
     u32 ns_pending = 0, ns_line = 0;
@@ -4636,6 +4640,8 @@ struct Preprocessor {
             if (files.contains(read_file[r])) s.push_back(r);
         Vec<u32>& x = program_files->unit_exact_reads.emplace_back(unit_reads_all.begin(), unit_reads_all.end());
         sort(x);
+        program_files->unit_quoted.push_back(unit_quoted || any_of(reads_quoted, [&](u32 r) { return unit_reads_all.contains(r); }));
+        unit_quoted = false;
         unit_reads_all.clear(), unit_files.clear(), unit_read_of.clear(), shadows.clear(), shadowed.clear();
         open_reads.clear(), unit_reads.clear();
     }

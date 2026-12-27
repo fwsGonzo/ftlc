@@ -386,6 +386,7 @@ struct ProgramFiles {
     Vec<Pair<u32, u32>> line_reads;
     Vec<Vec<u32>> unit_read_sets;
     Vec<Vec<u32>> unit_exact_reads;
+    Vec<u8> unit_quoted;
     i32 target(u32 line) const {
         auto it = std::lower_bound(includes.begin(), includes.end(), line,
                                    [](const Pair<u32, i32>& a, u32 l) { return a.first < l; });

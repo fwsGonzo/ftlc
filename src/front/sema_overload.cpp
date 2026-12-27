@@ -3504,6 +3504,13 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
     const Vec<Type*>& work = as.classes;
     bool lib_class = as.lib_class;
     auto own = [&](u32 n) { return (!as.unnamed && (!n || !nss_[n].inl)) || contains(as.own, adl_ns(n)); };
+    // A program's own quoted(string), in a file without <iomanip>, does not meet the std::quoted that another file has.
+    static const u32 sym_quoted = interner().intern("quoted");
+    bool no_lib = false;
+    if (sym == sym_quoted && parse_setup.unit_quoted && !in_runtime() && !unplaced_inst()) {
+        usize unit = pos_ < tu_start_ ? unit_of(pos_) - 1 : tu_count_;
+        no_lib = unit < parse_setup.unit_quoted->size() && !(*parse_setup.unit_quoted)[unit];
+    }
     Vec<Pair<usize, bool>> found;
     for (u32 ns : nss) {
         if (!lookup_in(ns, sym, false)) continue;
@@ -3523,6 +3530,7 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
         const Entry* e = &table_[sym][i];
         u32 ns = e->ns;
         if (seen && e->p == seen_p) continue;
+        if (no_lib && e->rt) continue;
         if (ns == 0 && !as.lib_enum && !(lib_class && e->kind == EntryKind::Template)
             && (e->kind == EntryKind::Func ? static_cast<Func*>(e->p)->runtime
                 : e->kind == EntryKind::Template ? static_cast<TemplateDef*>(e->p)->runtime
