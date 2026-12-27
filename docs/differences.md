@@ -45,6 +45,8 @@ does not support gives one error (the few noted below throw at run time instead)
   [`--native-object`](targets/x64-linux.md)). Assembly that calls through one, or puts one on a
   new stack as a return address (hand-written fiber switches), crashes. Call the function by name from a
   file-scope `asm` block (`call f`, `jmp f`); an `asm` statement inside a function cannot name it yet.
+- So does a pointer to a member function: it has 8 bytes, not the 16 of GCC and Clang, and a class that holds one is
+  smaller than theirs.
 - Machine code made at run time (a JIT) is callable through a cast pointer with up to 5 integer and 8
   floating-point arguments and a word-sized or `void` result, not variadic.
 - `musttail`: the call is a jump when all its arguments are passed in registers and nothing in the caller's frame can
