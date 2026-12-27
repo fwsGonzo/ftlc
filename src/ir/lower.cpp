@@ -477,6 +477,7 @@ class Lowerer {
         for (auto [g, u] : undefined) {
             Function* irf = LowerShared::node_of(g).irf;
             irf->undefined = true;
+            if (prog.by_address.contains(g)) continue;
             if (g->runtime && target_host_function(irf->name)) continue;
             constexpr StringView libc = "__ftl_libc_";
             if (native_object && g->runtime && irf->name.starts_with(libc))
@@ -484,6 +485,10 @@ class Lowerer {
             if (mod.host_imports.contains(irf)) continue;
             opts.undefined->push_back({g, u, irf});
         }
+        if (raw_function_pointers())
+            lower_jit_names(prog, mod,
+                            [](const Func* f) { return f->lower_node ? LowerShared::node_of(f).irf : nullptr; }, undefined);
+        erase_if(*opts.undefined, [](const UndefinedUse& u) { return !u.irf->undefined; });
         if (opts.debug) {
             Lowerer l(sh, top);
             for (Function* f : mod.funcs)
@@ -1089,9 +1094,9 @@ class Lowerer {
         }
         if (!src->fp_table.empty()) {
             i64 top = 0;
-            for (auto [id, t] : src->fp_table) top = max(top, id);
+            for (auto [id, t] : src->fp_table) top = max(top, id ? fn_number(id) : 0);
             f->fnptr_table.assign(usize(top) + 1, func_of(src->fp_table[0].second));
-            for (auto [id, t] : src->fp_table) f->fnptr_table[id] = func_of(t);
+            for (auto [id, t] : src->fp_table) f->fnptr_table[id ? fn_number(id) : 0] = func_of(t);
         }
         vol_objs_ = prog_.has_volatile || src->vol_locals
             || (src->c_runtime && prog_.cxx && (src->rt_vol || prog_.rt_vol_global));

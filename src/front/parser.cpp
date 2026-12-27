@@ -97,6 +97,8 @@ Program Parser::run() {
             prog_.globals.erase(it), prog_.globals.push_back(g);
     if (diag_errors()) diag_finish();
     prog_.roots.push_back(rt(HookId::rt_exit));
+    if (native_object)
+        for (Func* f : {rt("__ftl_native_start"), prog_.native_no_fn = rt("__ftl_native_no_fn")}) prog_.roots.push_back(f);
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
         prog_.roots.push_back(rt(target_start_hook));
     if (profiling)
@@ -134,6 +136,7 @@ Program Parser::run() {
             use(prog_.uncaught);
             drain_lazy();
         }
+        if (native_object) native_exceptions();
         finish_exceptions();
     }
     exc_current_body();
@@ -248,6 +251,9 @@ Program Parser::run() {
     }
     for (Func* f : prog_.funcs)
         if (!f->runtime && f->body && interner().name(f->name) == "main") prog_.main = f;
+    if (native_object && prog_.main)
+        prog_.main->body = block_of({expr_stmt(call(rt("__ftl_native_start"), {}, prog_.main->loc), prog_.main->loc),
+                                     prog_.main->body}, prog_.main->loc);
     if (!prog_.main && !tu_main_lines_ && !parse_setup.main_optional) fatal("no definition of 'main'");
     if constexpr (target_has_host_names)
         if (!prog_.main && global_init_ && !global_init_->body->list().empty()) prog_.roots.push_back(global_init_);
@@ -258,6 +264,17 @@ Program Parser::run() {
     prog_.vec_grow[1] = hook(HookId::rt_vec_grow);
     if (view_on_) prog_.view = build_view();
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
+    if (native_object) {
+        if (fn_pointer(prog_.fn_ids + 1) > native_fns_end)
+            fatal("--native-object: the program takes the address of more than {} functions",
+                  fn_number(native_fns_end) - first_func_id);
+        prog_.fn_by_id = func_by_id_;
+        for (Func* f : func_by_id_) {
+            bool c_name = f->extern_c || f->c_linkage == 1 || !(cxx() || unit_langs_);
+            if ((f->cls && !f->is_static) || (f->runtime && !f->c_runtime) || inactive_inline_target(f)) continue;
+            if (f->body || (c_name && !f->runtime && !f->ty->variadic)) prog_.roots.push_back(f);
+        }
+    }
     return std::move(prog_);
 }
 

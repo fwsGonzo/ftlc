@@ -35,6 +35,9 @@ int main() {
 
     if (sym<unsigned short(unsigned short)>(nullptr, "htons")(0xff01) != 0x01ff) return 7;
     if (sym<int(const char*)>(nullptr, "atoi")("-12") != -12) return 8;
+    ldiv_t q = sym<ldiv_t(long, long)>(nullptr, "ldiv")(-47, 10);
+    if (q.quot != -4 || q.rem != -7) return 15;
+    if (sym<long double(long double)>(m, "sqrtl")(6.25L) != 2.5L) return 16;
     if (strcmp(sym<char*(const char*)>(nullptr, "getenv")("PATH"), getenv("PATH"))) return 9;
 
     auto* map = sym<char*(void*, size_t, int, int, int, long)>(nullptr, "mmap");

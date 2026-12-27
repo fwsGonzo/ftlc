@@ -261,7 +261,7 @@ int dladdr(const void* addr, Dl_info* info) {
   return __builtin_ftl_dlopen() ? (int)__FTL_DL("dladdr", addr, info, 0, 0) : 0;
 }
 __attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
-  __ftl_dl_say("ftlc: a call through a function pointer of a type that FTLC cannot pass to a shared library\n");
+  __ftl_dl_say("ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
   abort();
 }
 struct __ftl_dl_thread {
@@ -1473,3 +1473,23 @@ struct dirent* readdir(DIR* d) {
   d->entry.d_name[255] = 0;
   return &d->entry;
 }
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+// --native-object: a function pointer is the address of an eight-byte slot from 0x10000 on. The compiler writes the
+// slots' jumps into the object, and where they are and how many bytes they take into __ftl_native_fns.
+long __ftl_native_fns[2] = {1, 1};
+void __ftl_native_start(void) {
+  long at = 0x10000, n = __ftl_native_fns[1];
+  long r = __builtin_syscall(__FTL_NR_mmap, at, n, 3, 0x100022, -1, 0);
+  if (r != at) {
+    if (r > 0 || r < -4095) __builtin_syscall(__FTL_NR_munmap, r, n);
+    __ftl_dl_say("ftlc: no memory at 0x10000 (vm.mmap_min_addr): libraries cannot call this program's functions\n");
+    return;
+  }
+  memcpy((void*)at, (void*)__ftl_native_fns[0], n);
+  __builtin_syscall(__FTL_NR_mprotect, at, n, 5);
+}
+__attribute__((noinline, cold)) void __ftl_native_no_fn(void) {
+  __ftl_dl_say("ftlc: a library called a function pointer of this program's whose type it cannot call\n");
+  abort();
+}
+#endif

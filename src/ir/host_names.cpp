@@ -42,7 +42,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
                   irf->name);
         if constexpr (target_os_unix) {
             auto code = [](const Type* t) { return t->kind == TypeKind::Ptr && t->base->kind == TypeKind::Func; };
-            if (any_of(f->ty->params, code) || (native_object && code(f->ty->base)))
+            if (!native_object && any_of(f->ty->params, code))
                 fatal(
                     f->loc,
                     "'{}' is named to the host: a function pointer of FTLC's is no address the host can call: "

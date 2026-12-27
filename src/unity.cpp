@@ -58,6 +58,7 @@
 #include "ir/cfg.cpp"
 #include "ir/host_names.cpp"
 #include "ir/lower.cpp"
+#include "ir/jit_names.cpp"
 #include "ir/alias.cpp"
 #include "ir/mem2reg.cpp"
 #include "ir/simplify.cpp"

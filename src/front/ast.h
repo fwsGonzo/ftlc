@@ -785,6 +785,9 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    Vec<Func*> fn_by_id;                     // of a program whose function pointers other code calls
+    UnorderedSet<const Func*> by_address;    // Parser::call_by_address
+    Func *native_enter = nullptr, *native_leave = nullptr, *native_no_fn = nullptr;
     UnorderedMap<const Func*, u32> asm_names;
 
     Var* exc_active = nullptr;

@@ -519,6 +519,46 @@ static void collect_calls(Expr* e, Vec<Func*>& out, const ThrowFilter& tf) {
     }
 }
 
+// Around a function that code of the system's calls: such a call can come from a destructor that runs for an exception,
+// which must not look like the function's own, and one that leaves the function has nowhere to go.
+void Parser::native_exceptions() {
+    if (!prog_.uncaught) return;
+    Override no_check(no_exc_check_, true);
+    SrcLoc loc{};
+    auto define = [&](const char* name, auto&& fill) {
+        Func* f = internal_func(interner().intern(name), void_type, {ptr(long_type)});
+        Override in_f(fn_, f);
+        Stmt* b = mk_stmt(StmtKind::Block, loc);
+        fill(f, b->list());
+        f->body = b;
+        prog_.roots.push_back(f);
+        return f;
+    };
+    auto word = [&](Func* f, int k) {
+        return un(ExprKind::Deref, long_type,
+                  bin(ExprKind::Add, ptr(long_type), var_node(f->params[0], ptr(long_type), loc), int_lit(8 * k, long_type, loc)));
+    };
+    auto set = [&](Expr* to, Expr* v) { return expr_stmt(assign(to, cast(v, to->ty)), loc); };
+    auto when = [&](Expr* c, InitList<Stmt*> then) {
+        Stmt* s = mk_stmt(StmtKind::If, loc);
+        s->expr = bin(ExprKind::Ne, int_type, c, int_lit(0, c->ty));
+        s->body = block_of(then, loc);
+        return s;
+    };
+    auto active = [&] { return var_ref(exc_active_, loc); };
+    prog_.native_enter = define("__ftl_native_enter", [&](Func* f, auto& to) {
+        to.push_back(set(word(f, 0), active()));
+        to.push_back(when(active(), {set(word(f, 1), var_ref(exc_obj_, loc)), set(word(f, 2), var_ref(exc_type_, loc)),
+                                     set(active(), int_lit(0, int_type))}));
+    });
+    prog_.native_leave = define("__ftl_native_leave", [&](Func* f, auto& to) {
+        to.push_back(when(active(), {expr_stmt(call(prog_.uncaught, {}, loc), loc)}));
+        to.push_back(when(word(f, 0), {set(var_ref(exc_obj_, loc), word(f, 1)), set(var_ref(exc_type_, loc), word(f, 2)),
+                                       set(active(), int_lit(1, int_type))}));
+    });
+    drain_lazy();
+}
+
 void Parser::finish_exceptions() {
     if (!exc_active_) return;
     for (usize k = 0, a = 0; k < static_objs_.size() || a < exc_types_.size();) {

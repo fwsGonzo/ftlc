@@ -106,7 +106,7 @@ i64 Parser::func_id(Func* f, Type* sig) {
         if (auto it = inline_addr_owner_.find(f); it != inline_addr_owner_.end() && it->second != fn_)
             inline_addr_owner_.erase(it);
     if (!id) {
-        id = first_func_id + i64(func_by_id_.size());
+        id = fn_pointer(first_func_id + i64(func_by_id_.size()));
         func_by_id_.push_back(f);
         addr_taken_[sig_key(view != f ? visible_func_type(f) : sig)].push_back(f);
     }
@@ -1194,7 +1194,7 @@ Expr* Parser::assign_function(Expr* obj, Expr* c, SrcLoc loc, Expr* made) {
         c = lib_call("__ftl_fp_wrap", {func_address(c->fn, loc)}, loc);
     else if (c->kind != ExprKind::InitList
              && ((c->kind != ExprKind::FuncRef && c->ty->kind == TypeKind::Ptr && c->ty->base->kind == TypeKind::Func
-                  && !(!dynamic_loading && same_signature(c->ty->base, fty) && same_type(c->ty->base->base, fty->base)
+                  && !(!raw_function_pointers() && same_signature(c->ty->base, fty) && same_type(c->ty->base->base, fty->base)
                        && c->ty->base->nx == fty->nx && !ret_cv_differs(c->ty->base)))
                  || c->ty->mem_of)) {
         if (!fn_) {
@@ -1508,12 +1508,24 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     Stmt* s = mk_stmt(StmtKind::If, loc);
     s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
-                  int_lit(0x10000, ulong_type, loc));
+                  int_lit(native_object ? native_fns_end : 0x10000, ulong_type, loc));
     Expr* c = fp_raw_call(raw, in, rt, loc);
     Stmt* r = mk_stmt(StmtKind::Return, loc);
     if (rt->kind == TypeKind::Void) s->body = block_of({expr_stmt(c, loc), r}, loc);
     else r->expr = c, s->body = r;
     return s;
+}
+// A function without a body that calls the address in its last parameter as the system's ABI has it: d's parameters
+// come first. The lowering writes it (src/ir/jit_names.cpp).
+Func* Parser::call_by_address(Func* d, Type* ret) {
+    Vec<Type*> ps;
+    for (Var* p : d->params)
+        if (p != d->params[d->fp_id]) ps.push_back(p->ty);
+    ps.push_back(long_type);
+    Func* f = internal_func(interner().intern("__ftl_by_address." + String(interner().name(d->name))), ret, ps);
+    f->hidden = d->hidden;
+    prog_.by_address.insert(f);
+    return f;
 }
 // An unused inline forwarder must not introduce an undefined call in a live dispatcher.
 // Recheck on each pass so materializing a caller restores the target.
@@ -1782,8 +1794,7 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-        bool native_code = dynamic_loading || native_object;
-        bool from_data = native_code || fp_raw_.contains(sk);
+        bool from_data = raw_function_pointers() || fp_raw_.contains(sk);
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
         if (info.built_fns == fns.size() && info.built_cls == cls.size() && info.built_raw == from_data
@@ -1890,10 +1901,10 @@ bool Parser::build_fn_dispatchers() {
                 raw &= word(p);
                 ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
             }
-            raw &= ints <= (native_code ? 15 : 5) && floats <= 8;
+            raw &= ints <= (raw_function_pointers() ? 15 : 5) && floats <= 8;
             if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
             i64 span = 0;
-            for (Func* f : *all) span = max(span, func_ids_[f]);
+            for (Func* f : *all) span = max(span, fn_number(func_ids_[f]));
             table = raw && ints <= 5 && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
         }
         d->fp_table.clear();
@@ -1963,7 +1974,24 @@ bool Parser::build_fn_dispatchers() {
                 }
                 to->list().push_back(sw);
             }
-            if (native_code && !info.wrapper)
+            if (raw_function_pointers() && !raw_fn && !wide && !info.wrapper && !info.noproto && !info.fty->variadic) {
+                if (!info.by_address) info.by_address = call_by_address(d, info.fty->base);
+                Var* id = fn_->params[d->fp_id];
+                Expr* c = mk(ExprKind::Call, sret ? void_type : info.fty->base, loc);
+                c->fn = info.by_address;
+                use(c->fn);
+                for (Var* p : fn_->params)
+                    if (p != id) c->args().push_back(var_node(p, p->ty, loc));
+                c->args().push_back(var_node(id, long_type, loc));
+                Stmt* s = mk_stmt(StmtKind::If, loc);
+                s->expr = bin(ExprKind::Ge, int_type, cast(var_node(id, long_type, loc), ulong_type),
+                              int_lit(0x10000, ulong_type, loc));
+                s->body = mk_stmt(StmtKind::Block, loc);
+                if (sret) s->body->list() = {expr_stmt(c, loc), mk_stmt(StmtKind::Return, loc)};
+                else returned(s->body, c);
+                to->list().push_back(s);
+            }
+            if (raw_function_pointers() && !info.wrapper)
                 to->list().push_back(expr_stmt(cast(call_func(runtime_func("__ftl_dl_bad_call"), {}, loc), void_type), loc));
             if (info.fty->base->kind == TypeKind::Void || sret) return;
             Expr* zero = info.fty->base->kind == TypeKind::Ref ? int_lit(0, ptr(info.fty->base->base), loc)

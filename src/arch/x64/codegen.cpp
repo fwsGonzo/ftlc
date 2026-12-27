@@ -5072,7 +5072,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
     }
     static inline const Vec<Function*> no_table_;
     bool narrow_import(const Inst* c) const {
-        return native_object && c->callee && c->callee->undefined && (c->mem == Ty::I8 || c->mem == Ty::I16);
+        return raw_function_pointers() && c->callee && c->callee->undefined && (c->mem == Ty::I8 || c->mem == Ty::I16);
     }
     bool tail_call(const Inst* c) const {
         if (!opt_ || c->op != Op::Call || !c->callee || has_stack_args(c) || narrow_import(c)) return false;
@@ -7766,6 +7766,14 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 Reg id = NoReg;
                 for (int gi = 0, fi = 0, k = 0; !table.empty() && k <= i->callee->dispatch_arg; ++k)
                     id = arg_reg(i->ops[k]->ty, gi, fi);
+                // A pointer of --native-object's is a slot's address: the slots are as far apart as the table's entries.
+                auto table_index = [&] {
+                    if (!native_object) return Mem{NoReg, id, 8, 0};
+                    a_.lea(R11, Mem{id, NoReg, 1, -i32(native_fns)});
+                    id = R11;
+                    return Mem{NoReg, id, 1, 0};
+                };
+                const i32 table_end = i32(table.size()) * (native_object ? 8 : 1);
                 if (tail_call(i)) {
                     Vec<Move> moves;
                     int gi = 0, fi = 0;
@@ -7775,11 +7783,12 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     leave_avx();
                     if (framed_) leave_frame();
                     if (!table.empty()) {
+                        Mem entry = table_index();
                         if (bound) {
-                            a_.alu_ri(Alu::Cmp, id, i32(table.size()), true);
+                            a_.alu_ri(Alu::Cmp, id, table_end, true);
                             out_.calls.push_back({a_.jcc(CAE), table[0]});
                         }
-                        a_.rm({0xFF}, 4, Mem{NoReg, id, 8, 0}, false);
+                        a_.rm({0xFF}, 4, entry, false);
                         out_.calls.push_back({a_.last_abs_disp, i->callee, true});
                         if (dbg_) [[unlikely]] cfi_frame(framed_);
                         return;
@@ -7821,14 +7830,17 @@ class FuncGen : public FuncAlloc<FuncGen> {
                 release_tmps();
                 leave_avx();
                 if (!table.empty()) {
+                    Mem entry = table_index();
                     if (bound) {
-                        a_.alu_ri(Alu::Cmp, id, i32(table.size()), true);
+                        a_.alu_ri(Alu::Cmp, id, table_end, true);
                         a_.byte(0x72), a_.byte(7);
                         out_.calls.push_back({a_.call(), table[0]});
                         a_.byte(0xEB), a_.byte(id >= R8 ? 8 : 7);
                     }
-                    a_.rm({0xFF}, 2, Mem{NoReg, id, 8, 0}, false);
+                    a_.rm({0xFF}, 2, entry, false);
                     out_.calls.push_back({a_.last_abs_disp, i->callee, true});
+                } else if (i->callee && i->callee->address_arg >= 0) {
+                    a_.rm({0xFF}, 2, Mem{RSP, NoReg, 1, 8 * i->callee->address_arg}, false);
                 } else {
                     out_.calls.push_back({a_.call(), i->callee});
                 }

@@ -55,6 +55,8 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         }
     }
     symbols[Tdata].st_size = bytes[Tdata].size();
+    const u64 slots = bytes[Rodata].size(), slots_size = u64(fn_pointer(first_fn + i64(m.fn_entries.size())) - native_fns);
+    bytes[Rodata].resize(slots + slots_size, 0xCC);
     auto fix = [&](u32 k, u64 at, u32 type, Address a, i64 addend) {
         rel[k].push_back({at, (u64(a.symbol) << 32) | type, a.offset + addend});
     };
@@ -65,6 +67,20 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
             fix(globals[i].symbol, globals[i].offset + r.offset, abs64,
                 r.global_index >= 0 ? globals[r.global_index] : literals[r.string_index], r.addend);
     }
+    // jmp rel32 in each slot; its address is known here, and so the linker sees a 32-bit absolute one.
+    for (usize k = 0; k < m.fn_entries.size(); ++k) {
+        const IR::Function* f = m.fn_entries[k];
+        if (!f || f->text_pos < 0) fatal("internal: no entry for a function pointer in a native object");
+        const i64 slot = fn_pointer(first_fn + i64(k));
+        const u64 at = slots + u64(slot - native_fns);
+        bytes[Rodata][at] = 0xE9;
+        fix(Rodata, at + 1, abs32, {Text, f->text_pos}, -(slot + 5));
+    }
+    for (usize i = 0; i < live.size(); ++i)
+        if (live[i] && m.globals[i].name == "__ftl_native_fns") {
+            fix(Data, u64(globals[i].offset), abs64, {Rodata, i64(slots)}, 0);
+            std::memcpy(bytes[Data].data() + globals[i].offset + 8, &slots_size, 8);
+        }
     UnorderedMap<String, u32> imports;
     for (const Reloc& r : img.relocs) {
         switch (r.kind) {

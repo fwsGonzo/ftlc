@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests --native-object: calls into C libraries, threads, callbacks and Vulkan.
+# Tests --native-object: calls into C libraries, function pointers both ways, threads, callbacks and Vulkan.
 # Usage: tests/native_object/check.sh [compiler]   (default: build/stage1)
 # Needs a C compiler. The Vulkan tests need its headers, loader and a 1.3 driver; the last one SDL3, glslc and a display.
 set -euo pipefail
@@ -29,6 +29,12 @@ else
 fi
 
 for level in -O0 -O3; do
+    build pointers
+    for o in -O0 -O2; do
+        cc $o -c pointers.c -o "$out/pointers_c.o"
+        cc -no-pie -pthread "$out/pointers.o" "$out/pointers_c.o" -o "$out/pointers"
+        timeout -k 1 10 "$out/pointers"
+    done
     if [ ${#vulkan[@]} -gt 0 ]; then
         build interop
         cc -no-pie -pthread "$out/interop.o" -L"$out" -lforeign -Wl,-rpath,"$out" "${vulkan[@]}" -o "$out/interop"

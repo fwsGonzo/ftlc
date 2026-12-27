@@ -275,6 +275,13 @@ inline bool native_object = false;
 inline bool profiling = false;
 inline int stack_protector = 0;
 inline bool dynamic_loading = false;
+// A function pointer's value is a number, from first_fn. With --native-object it is an address too, which the system's
+// code can call: that of the number's slot, eight bytes each from native_fns, where the program puts jumps when it starts.
+inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200000;
+[[nodiscard]] inline i64 fn_pointer(i64 n) { return native_object ? native_fns + 8 * n : n; }
+[[nodiscard]] inline i64 fn_number(i64 p) { return !native_object ? p : p % 8 ? -1 : (p - native_fns) / 8; }
+// Values that are no function ids are addresses of the host's functions.
+[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || native_object; }
 inline bool rounding_math = false;
 inline bool popcnt_insn = false;
 

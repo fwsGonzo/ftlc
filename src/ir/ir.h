@@ -413,6 +413,7 @@ struct Function {
     void* code = nullptr;
     void* memo = nullptr;
     i64 text_pos = -1, table_pos = -1;
+    i32 address_arg = -1;   // of an undefined function: calls go to the address in this word of its stack arguments
     Function* alias_of = nullptr;
     u32 alias_off = 0;
     String section;
@@ -807,6 +808,7 @@ struct Module {
     UnorderedMap<const Function*, Pair<String, String>> host_imports;
     Vec<Pair<Function*, String>> host_exports;
     i64 fn_ids = 0;
+    Vec<Function*> fn_entries;   // what the host calls for a function pointer, by its number from first_fn; or null
     Vec<i32> const_pool;
     UnorderedMap<u64, Vec<i32>> const_pool_index;
     Vec<DebugType> debug_types;
