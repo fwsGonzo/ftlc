@@ -59,5 +59,9 @@ printf '#include <ctype.h>\n#include <math.h>\n#include <stdio.h>\n#include <std
 printf '#include <cstdio>\n#include <string>\nextern "C" int work(char* out, unsigned n);\nint main() { char b[8]; int r = work(b, sizeof b); std::string s = b; std::printf("%%s %%d", s.c_str(), r); }\n' > lib.cpp
 check mixed-c-first "$("$cc" run lib.c lib.cpp -- 2> log)" "N2 6"
 check mixed-c-last "$("$cc" run lib.cpp lib.c -- 2> log)" "N2 6"
+printf '#pragma once\n#ifdef EXTRA\ninline int extra() { return EXTRA; }\n#endif\nstruct P { int x; };\nstatic inline bool operator!=(const P& a, const P& b) { return a.x != b.x; }\n' > op.h
+printf '#include "op.h"\nint first() { return P{1} != P{2}; }\n' > op1.cpp
+printf '#define EXTRA 4\n#include "op.h"\nint first();\nextern "C" int tp(int);\nint main() { return first() + (P{1} != P{2}) + extra() + tp(1) - 9; }\n' > op2.cpp
+"$cc" -w op1.cpp op2.cpp tp.c -o op 2> log && ./op; check mixed-static-operator $? 0
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

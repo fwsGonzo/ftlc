@@ -636,14 +636,24 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                 if (cxx() && e->ns != cur_ns_ && depth() == 0 && decl_ns_ < 0 && !force_global_ && !in_runtime()
                     && !f->runtime && !f->extern_c)
                     if (int via = inline_ns_redeclared(f, name, e->ns, loc); via > 0) return declared_anew();
-                if (decl_internal_ && !collecting_ && in_tu_main(loc) && !tu_funcs_.contains(f)) return declared_anew();
+                bool other_read = cxx() && in_group_header(loc) && f->body && tu_defs_.contains(f);
+                if (decl_internal_ && !collecting_ && in_tu_main(loc) && !other_read && !tu_funcs_.contains(f)) return declared_anew();
                 if (cxx() && decl_internal_ && tu_main_lines_ && f->body && !in_runtime())
                     if (auto d = tu_defs_.find(f); d != tu_defs_.end() && d->second.unit != tu_count_) {
                         Func* nf = make();
                         nf->next_overload = f->next_overload;
-                        if (read_of_line(f->loc.line)) nf->next_overload = f, f->view_exact = f->exact_older = nf->view_exact = true;
+                        if (read_of_line(f->loc.line)) {
+                            nf->next_overload = f, f->view_exact = f->exact_older = nf->view_exact = true;
+                            // (Not declared here: fn_view_hides noted that it was in sight, by the header's name.)
+                            if (auto v = tu_view_decls_.find(f); v != tu_view_decls_.end())
+                                erase_if(v->second, [&](const Pair<u32, u32>& p) { return p.first == tu_count_ && !p.second; });
+                        }
                         if (at) *at = nf;
-                        else const_cast<Entry*>(e)->p = nf, forget_lookup(name);
+                        else {
+                            const_cast<Entry*>(e)->p = nf, forget_lookup(name);
+                            for (auto& [s, p] : group_local_)
+                                if (s == name && p == f) p = nf;
+                        }
                         return nf;
                     }
                 if (!cxx() && tu_main_lines_ && !in_runtime() && !ty->noproto && !f->ty->noproto
