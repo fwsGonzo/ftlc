@@ -8671,6 +8671,7 @@ void Parser::attach_member_template_def(TemplateDef* td) {
             int r = def_params_match(td, m, inst, name);
             parsed = parsed && r >= 0;
             if (r > 0 && hit) {
+                if (unit_of(hit->pos) != unit_of(m->pos)) continue;   // (a header's, whose macros differ between them)
                 diag_secondary(toks_[hit->pos].loc(), 0, "previous definition here");
                 fatal(toks_[m->pos].loc(), "redefinition of member template '{}'", String(interner().name(name)));
             }
