@@ -4211,6 +4211,7 @@ struct Preprocessor {
         u32 sym;
         u32 via;
         String value;
+        u32 own = 0;   // a read inside this one that gives the macro itself, in a unit that does not have its file yet
     };
     struct FileRead {
         Vec<u32> ctx;
@@ -4274,7 +4275,7 @@ struct Preprocessor {
         for (const Frame& f : frames) g += guarded(f.file);
         return open_ifs.size() - min(g, open_ifs.size());
     }
-    void note_dep(u32 sym, const String& value, u32 via = 0) {
+    void note_dep(u32 sym, const String& value, u32 via = 0, u32 given = 0) {
         u32 d = sym < def_read.size() ? def_read[sym] : 0;
         if (u32 m = d & ~text_bit; m && !via && m != open_reads.back().n && value != "\x01" && value != "\x03")
             if (auto [at, fresh] = used_at.try_emplace(u64{m} << 32 | sym, 0); fresh || used_from[m][at->second].value != value)
@@ -4300,10 +4301,12 @@ struct Preprocessor {
             if (o == ~0u) return;
             bool cond = o && !via && !value.starts_with('\x06');
             u32 w = cond ? o : via;
+            u32 by = cond ? 0 : o ? o : given;
             Vec<String>& noted = r.dep_keys[u64{sym} << 32 | w];
             String v = sym == builtin_syms[BCounter] ? std::to_string(r.counter) : cond ? "\x06" + value : value;
-            if (std::ranges::contains(noted, v)) return;
-            noted.push_back(v), r.deps.push_back({sym, w, v});
+            String seen = by ? v + "\x05" + std::to_string(by) : v;
+            if (std::ranges::contains(noted, seen)) return;
+            noted.push_back(seen), r.deps.push_back({sym, w, v, by});
             if (!via) via = r.n;
         }
     }
@@ -4396,6 +4399,7 @@ struct Preprocessor {
         return std::ranges::all_of(deps, [&](const Dep& d) {
             bool cond = d.value.starts_with('\x06'), has = d.via && unit_read_of.contains(read_file[d.via]);
             if (d.value == "\x07") return has;
+            if (d.own && !unit_read_of.contains(read_file[d.own])) return true;
             return (cond ? !has : has && !branch_guarded(read_file[d.via])) || value_holds(d, n);
         });
     }
@@ -4522,7 +4526,7 @@ struct Preprocessor {
         if (!open_reads.empty()) reads_inside[open_reads.back().n].push_back(n);
         have_read(n);
         if (auto d = read_deps.find(n); d != read_deps.end())
-            for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n);
+            for (const Dep& e : d->second) note_dep(e.sym, e.value, e.via ? e.via : n, e.own);
         if (!open_reads.empty() && top) read_nested[open_reads.back().n].push_back(n);
         share_seen.resize(read_file.size());
         share_seen[n] = ++share_stamp;
