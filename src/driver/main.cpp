@@ -811,7 +811,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-flto"}, {"-flto=*"}, {"-fno-lto"}, {"-f[no-]fat-lto-objects"}, {"-fuse-linker-plugin"}, {"-f[no-]PIC"},
     {"-f[no-]pic"}, {"-f[no-]PIE"}, {"-f[no-]pie"}, {"-fvisibility=*"}, {"-fvisibility-inlines-hidden"}, {"-fno-plt"},
     {"-f[no-]semantic-interposition"}, {"-f[no-]function-sections"}, {"-f[no-]data-sections"}, {"-fuse-ld=*"},
-    {"-flto-partition=*"}, {"-fno-gnu-unique"},
+    {"-flto-partition=*"}, {"-fno-gnu-unique"}, {"-f[no-]merge-constants"}, {"-f[no-]merge-all-constants"},
     {"-funroll-loops"}, {"-funroll-all-loops"}, {"-f[no-]tree-vectorize"}, {"-f[no-]tree-loop-vectorize"},
     {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]ipa-*"},
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
@@ -1129,7 +1129,8 @@ Options parse_args(int argc, char** argv) {
             o.link.debug = a != "-g0";
         else if (a.starts_with("-mtls-dialect=") || a == "-momit-leaf-frame-pointer"
                  || a == "-mno-omit-leaf-frame-pointer"
-                 || (Ftl::target_is_x64 && (a == "-mavx256-split-unaligned-load" || a == "-mavx256-split-unaligned-store"
+                 || (Ftl::target_is_x64 && (a == "-mvzeroupper" || a == "-mno-vzeroupper"
+                                            || a == "-mavx256-split-unaligned-load" || a == "-mavx256-split-unaligned-store"
                                             || a == "-mno-avx256-split-unaligned-load"
                                             || a == "-mno-avx256-split-unaligned-store")))
             continue;
