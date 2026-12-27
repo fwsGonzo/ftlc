@@ -111,6 +111,18 @@ Program Parser::run() {
         for (usize k = 0; k < func_by_id_.size(); ++k)
             if (Func* f = func_by_id_[k]; f->addr_evaluated && !f->body && !f->queued && f->lazy && !f->runtime)
                 f->queued = true, lazy_queue_.push_back(f), drain_lazy();
+    if (parse_setup.for_object) {
+        // What an inline virtual function names is a use, once the file makes an object of the class.
+        for (usize i = 0; i < poly_classes_.size(); ++i) {
+            auto& ms = poly_classes_[i]->sd->methods;
+            if (any_of(ms, &Func::is_ctor) && none_of(ms, [](const Func* m) { return m->is_ctor && (m->body || m->referenced || m->queued); }))
+                continue;
+            for (usize k = 0; k < ms.size(); ++k)
+                if (Func* m = ms[k]; m->is_virtual && !m->body && !m->queued && m->lazy && !m->runtime)
+                    m->queued = true, lazy_queue_.push_back(m);
+            drain_lazy();
+        }
+    }
     f64 fv;
     for (auto [init, g, loc, name, instance] : constexpr_dyn_)
         if (i64 v; (!instance || g->referenced)
