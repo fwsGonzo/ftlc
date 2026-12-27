@@ -3538,10 +3538,15 @@ void Parser::adl_cands(u32 sym, Vec<Expr*>& args, const Entry* seen, Vec<TArg>* 
             latest = false;
         }
     }
+    Vec<const void*> walked;   // (a header read again repeats the entry of the same templates)
     for (auto [i, latest] : found) {
         const Entry* e = &table_[sym][i];
         u32 ns = e->ns;
         if (seen && e->p == seen_p) continue;
+        if (e->kind == EntryKind::Template) {
+            if (contains(walked, e->p)) continue;
+            walked.push_back(e->p);
+        }
         if (no_lib && e->rt) continue;
         if (ns == 0 && !as.lib_enum && !(lib_class && e->kind == EntryKind::Template)
             && (e->kind == EntryKind::Func ? static_cast<Func*>(e->p)->runtime
