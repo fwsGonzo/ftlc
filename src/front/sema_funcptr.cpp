@@ -1782,7 +1782,7 @@ bool Parser::build_fn_dispatchers() {
             return upcast(v, cls);
         };
         auto& cls = wrapper_users_[info.wrapper ? wrap_key(info.fty) : sk];
-        bool from_data = dynamic_loading || fp_raw_.contains(sk);
+        bool from_data = dynamic_loading || native_object || fp_raw_.contains(sk);
         bool data_other = data_in && any_of(fp_data_fns_, [&](Func* f) { return vt_key(visible_func_type(f)) != sk; });
         usize to_wide = open ? !fp_wide_fns_.empty() : data_other ? 2 + fp_data_fns_.size() : 0;
         if (info.built_fns == fns.size() && info.built_cls == cls.size() && info.built_raw == from_data

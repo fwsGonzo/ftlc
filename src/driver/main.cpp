@@ -3493,12 +3493,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         if (opt.native_object) {
             for (auto u : undefined_uses) {
                 Func* f = u.fn;
-                auto scalar = [](const Type* t) {
-                    return t->is_scalar() && t->size <= 8 && !(t->is_ptr() && t->base->kind == TypeKind::Func);
-                };
+                auto scalar = [](const Type* t) { return t->is_scalar() && t->size <= 8; };
+                // (What a library returns is an address, which can be called. FTLC's own are numbers, which it cannot call.)
+                auto param = [&](const Type* t) { return scalar(t) && !(t->is_ptr() && t->base->kind == TypeKind::Func); };
                 if ((cxx && !f->extern_c && f->c_linkage != 1) || f->ty->variadic ||
                     (f->ty->base->kind != TypeKind::Void && !scalar(f->ty->base)) ||
-                    !std::ranges::all_of(f->ty->params, scalar))
+                    !std::ranges::all_of(f->ty->params, param))
                     fatal(f->loc, "native import '{}' needs a fixed C signature using scalars or data pointers", u.irf->name);
                 mod.host_imports[u.irf].second = interner().name(f->name);
             }

@@ -12,6 +12,11 @@ signed char negative(int);
 unsigned short narrow(int);
 float mix(float, double, float, int);
 long many(long, long, long, long, long, long, long, long);
+int (*tripler())(int);
+struct Table {
+    double (*half)(double);
+};
+void fill(Table*);
 }
 
 struct Cleanup {
@@ -29,6 +34,10 @@ int main(int argc, char**) {
         return 1;
     if (mix(4, 0.5, 1.5f, 2) != 1.5f || many(1, 2, 3, 4, 5, 6, 7, 8) != 204)
         return 2;
+    Table table;
+    fill(&table);
+    if (tripler()(14) != 42 || table.half(3) != 1.5)
+        return 6;
     if (exchange_value(88) != 7)
         return 3;
     local.value = -1;

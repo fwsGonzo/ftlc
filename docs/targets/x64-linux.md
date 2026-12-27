@@ -25,7 +25,7 @@ cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
 ```
 
 - An undefined function with C linkage comes from the libraries. It takes and returns numbers and data pointers of at most
-  8 bytes; pass a struct by pointer.
+  8 bytes; pass a struct by pointer. The program can call a function pointer that a library returns or stores.
 - A function pointer of FTLC's is a number, not an address. To give a library a callback, name a function with
   `__attribute__((export_name("name")))`, link with `-Wl,--export-dynamic-symbol=name` and pass `dlsym(nullptr, "name")`;
   `tests/native_object/callback.cpp` does so.
