@@ -5726,11 +5726,22 @@ int Parser::namespace_alias_target() {
     usize end;
     int target = qual_chain(0, &end);
     const Entry* t = nullptr;
+    // (Only namespaces count here: a function or a variable of the same name does not hide one.)
+    auto is_ns = [](const Entry* e) { return e && e->kind == EntryKind::Namespace; };
     if (end == 0 || !is(Tok::Ident)) {
-        t = is(Tok::Ident) ? lookup(peek().sym) : nullptr;
+        u32 sym = is(Tok::Ident) ? peek().sym : 0;
+        t = sym ? lookup(sym) : nullptr;
+        for (u32 ns = cur_ns_; t && !is_ns(t); ns = nss_[ns].parent) {
+            for (const Entry& e : table_[sym])
+                if (is_ns(&e) && e.depth == 0 && e.ns == ns) t = &e;
+            if (!ns) break;
+        }
     } else {
         pos_ += end;
         t = lookup_q(target, peek().sym);
+        if (t && !is_ns(t) && target >= 0)
+            for (const Entry& e : table_[peek().sym])
+                if (is_ns(&e) && e.depth == 0 && e.ns == u32(target)) t = &e;
     }
     while (!accept(Tok::Semi)) next();
     return t && t->kind == EntryKind::Namespace ? int(t->value) : -1;
