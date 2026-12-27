@@ -18,6 +18,7 @@ struct CodegenOptions {
     bool frame_pointer = false;
     bool cxx = true;
     bool symbols = false;
+    bool no_rvv = false;
     int stack_protector = 0;
     IR::Function* stack_chk_fail = nullptr;
 };
@@ -148,6 +149,7 @@ struct LinkImage {
     bool debug = false;
     bool symbols = false;
     bool cxx = true;
+    bool no_rvv = false;
     const char* input = nullptr;
     Vec<FuncDebug> funcs;
     Vec<Pair<String, u32>> jit_imports;   // where in the code the address of a host function goes

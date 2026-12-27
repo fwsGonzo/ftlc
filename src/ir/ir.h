@@ -808,6 +808,7 @@ struct Module {
     bool popcnt = false;
     bool fma = false;
     bool avx512 = false;
+    bool no_rvv = false;
     u64 isa = 0;
     bool null_checks = false;
     bool optimize_size = false;

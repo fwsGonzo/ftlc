@@ -5,6 +5,9 @@ Experimental: a cross compiler, and a compiler that runs on RISC-V Linux itself.
 
 - Output: a static ELF executable for the RVA23 profile (RV64GC with V, Zba, Zbb, Zbs, Zcb, Zfa and Zicond). On an
   older core it ends with SIGILL; `-march=`, `-mcpu=`, `-mabi=` and `-mcmodel=` are accepted and ignored.
+- `-mno-rvv`: no vector instructions, for cores and emulators without V; the runtime library's code has none either.
+  It holds for the whole program when one of its files was compiled with it. Inline asm and `.s` files may still use
+  them. `-mrvv` is the default.
 - To run one in QEMU: `qemu-riscv64 -cpu rv64,v=true,zba=true,zbb=true,zbs=true,zcb=true,zfa=true,zicond=true a.out`.
 - `long double` has `double`'s precision in 16 bytes, not the 128-bit format GCC uses on RISC-V Linux.
 - Integer and float loops use 128-bit vectors on every vector length; `memcpy`, `memmove` and `memset` use the whole

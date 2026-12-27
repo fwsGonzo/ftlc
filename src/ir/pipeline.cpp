@@ -424,7 +424,7 @@ static void optimize_function(const Module& m, Function& f, int level, Function*
         if (target_has_x86_vector_ops && Facts::on) [[unlikely]] Facts::loops_seen(f);
         if (arch_info.arch == Arch::A64 && has_floats(f) && form_fp_abs(f)) eliminate_dead_code(f);
         u64 isa = isa_of(m.isa, f);
-        if (target_vector_bits && (isa & Sse2)
+        if (target_vector_bits && (!target_is_x64 || (isa & Sse2)) && !m.no_rvv
             && GATED(loops, vectorize_loops(f, isa & Avx2, m.zmm, fma_of(m.isa, f), m.optimize_size))) {
             simplify(f);
             fold_constant_branches(f);

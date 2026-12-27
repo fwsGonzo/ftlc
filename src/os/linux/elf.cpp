@@ -23,10 +23,10 @@ constexpr u32 elf_flags = arch_info.arch == Arch::Riscv64 ? 5 : 0;
 
 constexpr u32 sht_riscv_attributes = 0x70000003;
 // The .riscv.attributes section: objdump takes the instruction set from it, and assumes rv64gc without one.
-[[maybe_unused]] String riscv_attributes() {
-    static constexpr StringView isa =
-        "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_v1p0_zicbop1p0_zicond1p0_zicsr2p0_zifencei2p0_zihintpause2p0_zfa1p0"
-        "_zca1p0_zcb1p0_zcd1p0_zba1p0_zbb1p0_zbs1p0";
+[[maybe_unused]] String riscv_attributes(bool no_rvv) {
+    String isa = "rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0";
+    if (!no_rvv) isa += "_v1p0";
+    isa += "_zicbop1p0_zicond1p0_zicsr2p0_zifencei2p0_zihintpause2p0_zfa1p0_zca1p0_zcb1p0_zcd1p0_zba1p0_zbb1p0_zbs1p0";
     String attrs;
     attrs += '\x04', attrs += '\x10';  // Tag_RISCV_stack_align (ULEB128), 16
     attrs += '\x05', attrs += isa, attrs += '\0';  // Tag_RISCV_arch (NTBS)
@@ -150,7 +150,7 @@ struct SymbolData {
     Vec<Pair<const char*, String>> extra;
     if (img.debug) extra = dwarf_sections(img, image_base + text_off, m, *sd.glob_addr);
     usize n_debug = extra.size();
-    if constexpr (arch_info.arch == Arch::Riscv64) extra.push_back({".riscv.attributes", riscv_attributes()});
+    if constexpr (arch_info.arch == Arch::Riscv64) extra.push_back({".riscv.attributes", riscv_attributes(img.no_rvv)});
     Vec<usize> extra_off;
     for (auto& [name, bytes] : extra) {
         extra_off.push_back(base + tail.size());

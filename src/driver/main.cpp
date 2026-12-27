@@ -228,6 +228,7 @@ struct LinkFlags {
     bool hardened = false;
     bool common = false;
     bool frame_pointer = false;
+    bool no_rvv = false;
 };
 
 struct Options {
@@ -554,7 +555,9 @@ String target_topic() {
         "-march=<cpu>\taccepted and ignored: the code is for ARMv8.1\n"
         "\twith LSE atomics\n",
         "-march=<isa>\taccepted and ignored: the code is for the RVA23\n"
-        "\tprofile (with the V extension)\n",
+        "\tprofile (with the V extension)\n"
+        "-mno-rvv\tuse no vector (V) instructions, in the runtime\n"
+        "\tlibrary too (inline asm may)\n",
         String("-mexec-model=reactor\tbuild a module without main: the host calls\n"
                "\t_initialize, then the exports\n"
                "-Wl,--max-memory=<bytes>\tthe most memory the module may grow to\n"
@@ -1289,6 +1292,7 @@ Options parse_args(int argc, char** argv) {
         else if (Ftl::arch_info.arch == Ftl::Arch::Riscv64
                  && (a.starts_with("-march=") || a.starts_with("-mcpu=") || a.starts_with("-mabi=") || a.starts_with("-mcmodel=")))
             continue;
+        else if (Ftl::target_has_rvv && (a == "-mrvv" || a == "-mno-rvv")) o.link.no_rvv = a == "-mno-rvv";
         else if (a.starts_with("-mprefer-vector-width="))
             o.zmm = a == "-mprefer-vector-width=512";
         else if (a.starts_with("-std=") && std_version(a.substr(5)) < 0)
@@ -1989,7 +1993,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"ssp", &LinkFlags::ssp, false},             {"sspstrong", &LinkFlags::ssp_strong, false},
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
-    {"fp", &LinkFlags::frame_pointer, false},
+    {"fp", &LinkFlags::frame_pointer, false},    {"norvv", &LinkFlags::no_rvv, false},
 };
 
 void code_flags(const Options& opt) {
@@ -3513,6 +3517,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     mod.max_memory = opt.max_memory;
     mod.null_checks = !opt.link.delete_null_checks || (Ftl::sanitize.checks & Ftl::SanNull);
     mod.zmm = opt.zmm && (opt.isa & Avx512);
+    mod.no_rvv = opt.link.no_rvv;
     mod.avx512 = (opt.isa & Avx512) != 0;
     mod.popcnt = (opt.isa & Popcnt) != 0 || Ftl::target_popcnt_is_baseline;
     Ftl::popcnt_insn = mod.popcnt;
@@ -3526,6 +3531,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     co.emit_function = opt.emit_function;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;
+    co.no_rvv = opt.link.no_rvv;
     Backend::Executable exe(co);
     bool inline_notes = opt.opt_level > 0 && warn_on(Warn::Perf);
     if (inline_notes) IR::collect_inline_notes(true);

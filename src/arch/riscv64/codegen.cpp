@@ -111,7 +111,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
 
    public:
     FuncGen(Function& f, const Module& m, FuncCode& out, const CodegenOptions& opts, bool far_calls)
-        : LoadStoreGen(f, m, opts.optimize), out_(out), a_(out.a), use_fp_(opts.frame_pointer), far_(far_calls), dbg_(opts.debug) {}
+        : LoadStoreGen(f, m, opts.optimize), out_(out), a_(out.a), use_fp_(opts.frame_pointer), far_(far_calls), dbg_(opts.debug), no_rvv_(opts.no_rvv) {}
 
     void run() {
         compact_ids(f_);
@@ -133,7 +133,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     static constexpr i32 first_arg_reg = A0;
     FuncCode& out_;
     Rv64Asm& a_;
-    bool use_fp_, far_, dbg_;
+    bool use_fp_, far_, dbg_, no_rvv_;
     u64 upper_ = 0, lower_ = 0;
     u32 vstate_ = 0;
     struct Table {
@@ -489,6 +489,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     }
     // Vector code runs with a fixed length: RVA23 has at least 128-bit registers, so these fit one.
     void set_v(u32 n, u32 vt) {
+        if (no_rvv_) fatal("internal: riscv64: vector code with -mno-rvv in {}", codegen_fn);
         u32 s = vt << 8 | n;
         if (vstate_ == s) return;
         a_.ins(vsetivli(ZR, n, vt));
@@ -844,6 +845,19 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         if (n >= 128) {
             Vec<PMove> moves = {{i32(T0), loc_of(i->ops[0]), i->ops[0]}, {i32(T1), loc_of(i->ops[1]), i->ops[1]}};
             parallel(moves);
+            if (no_rvv_) {
+                a_.mov_imm(T2, n & -16);
+                a_.ins(rr(Rr::Add, T2, T2, T0));
+                usize loop = a_.pos();
+                a_.ins(Rv64::load(3, false, S0, T1, 0));
+                a_.ins(Rv64::load(3, false, S1, T1, 8));
+                a_.ins(addi(T1, T1, 16));
+                a_.ins(Rv64::store(3, S0, T0, 0));
+                a_.ins(Rv64::store(3, S1, T0, 8));
+                a_.ins(addi(T0, T0, 16));
+                a_.back(loop, BNE, T0, T2);
+                return copy_words(T0, T1, n & 15);
+            }
             a_.mov_imm(T2, n);
             usize loop = a_.pos();
             a_.ins(vsetvli(S0, T2, vtype(E8, M8)));
@@ -857,9 +871,8 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             return;
         }
         u32 dst = R(i->ops[0], S1), src = R(i->ops[1], S2);
-        i64 o = 0;
-        if (n >= 32) {
-            for (i64 k; o < n; o += k) {
+        if (n >= 32 && !no_rvv_) {
+            for (i64 o = 0, k; o < n; o += k) {
                 k = min<i64>(n - o, 64);
                 if (k < 32) a_.ins(vsetivli(ZR, u32(k), vtype(E8, M4)));
                 else a_.mov_imm(S0, k), a_.ins(vsetvli(ZR, S0, vtype(E8, M4)));
@@ -871,6 +884,10 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             vstate_ = 0;
             return;
         }
+        copy_words(dst, src, n);
+    }
+    void copy_words(u32 dst, u32 src, i64 n) {
+        i64 o = 0;
         for (u32 size = 3;; --size) {
             i64 w = i64{1} << size;
             for (; o + w <= n; o += w) {
@@ -1759,7 +1776,66 @@ void emit_memset(Rv64Asm& a) {
     a.ins(ret());
 }
 
-bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
+// Without vectors: words, then the bytes that are left.
+void emit_block_copy_scalar(Rv64Asm& a, bool overlap) {
+    constexpr u32 dst = 13, src = 11, left = 12, tmp = 14, end = 15;
+    auto copy = [&](bool down) {
+        auto each = [&](u32 size) {
+            i32 step = 1 << size;
+            if (down) a.ins(addi(src, src, -step)), a.ins(addi(dst, dst, -step));
+            a.ins(Rv64::load(size, size == 0, tmp, src, 0));
+            a.ins(Rv64::store(size, tmp, dst, 0));
+            if (!down) a.ins(addi(src, src, step)), a.ins(addi(dst, dst, step));
+        };
+        a.ins(andi(tmp, left, -8));
+        a.ins(andi(left, left, 7));
+        a.ins(rr(down ? Rr::Sub : Rr::Add, end, dst, tmp));
+        usize no_words = a.hold(), loop = a.pos();
+        each(3);
+        a.back(loop, BNE, dst, end);
+        a.bind(no_words, BEQ, tmp, ZR);
+        usize no_bytes = a.hold();
+        loop = a.pos();
+        each(0);
+        a.ins(addi(left, left, -1));
+        a.back(loop, BNE, left, ZR);
+        a.bind(no_bytes, BEQ, left, ZR);
+        a.ins(ret());
+    };
+    usize back = 0;
+    if (overlap) a.ins(rr(Rr::Sub, dst, A0, src)), back = a.hold();
+    a.ins(mv(dst, A0));
+    copy(false);
+    if (!overlap) return;
+    a.bind(back, BLTU, dst, left);
+    a.ins(rr(Rr::Add, src, src, left));
+    a.ins(rr(Rr::Add, dst, A0, left));
+    copy(true);
+}
+void emit_memset_scalar(Rv64Asm& a) {
+    constexpr u32 dst = 13, value = 11, left = 12, tmp = 14, end = 15;
+    a.ins(andi(value, value, 255));
+    for (u32 s : {8, 16, 32}) a.ins(slli(tmp, value, s)), a.ins(rr(Rr::Or, value, value, tmp));
+    a.ins(mv(dst, A0));
+    a.ins(andi(tmp, left, -8));
+    a.ins(andi(left, left, 7));
+    a.ins(rr(Rr::Add, end, dst, tmp));
+    usize no_words = a.hold(), loop = a.pos();
+    a.ins(Rv64::store(3, value, dst, 0));
+    a.ins(addi(dst, dst, 8));
+    a.back(loop, BNE, dst, end);
+    a.bind(no_words, BEQ, tmp, ZR);
+    usize no_bytes = a.hold();
+    loop = a.pos();
+    a.ins(Rv64::store(0, value, dst, 0));
+    a.ins(addi(dst, dst, 1));
+    a.ins(addi(left, left, -1));
+    a.back(loop, BNE, left, ZR);
+    a.bind(no_bytes, BEQ, left, ZR);
+    a.ins(ret());
+}
+
+bool emit_handwritten(Function* f, const Module& m, FuncCode& out, bool no_rvv) {
     if (!f->is_runtime || f->user_body) return false;
     Rv64Asm& a = out.a;
     const String& n = f->name;
@@ -1806,8 +1882,8 @@ bool emit_handwritten(Function* f, const Module& m, FuncCode& out) {
         return true;
     }
     if (f->params.size() == 3 && (n == "memcpy" || n == "memset" || n == "memmove")) {
-        if (n == "memset") emit_memset(a);
-        else emit_block_copy(a, n == "memmove");
+        if (n == "memset") no_rvv ? emit_memset_scalar(a) : emit_memset(a);
+        else no_rvv ? emit_block_copy_scalar(a, n == "memmove") : emit_block_copy(a, n == "memmove");
         return true;
     }
     if (n == "__ftl_vdso_call") {
@@ -1866,7 +1942,7 @@ void emit_naked(const Function* f, const Module& m, i64 text, FuncCode& out) {
 
 void generate(Function* f, const Module& m, FuncCode& out, const CodegenOptions& opts) {
     codegen_fn = f->name.c_str();
-    if (emit_handwritten(f, m, out)) return;
+    if (emit_handwritten(f, m, out, opts.no_rvv)) return;
     if (f->naked_asm)
         for (const Inst* i : insts_of(*f))
             if (is_asm(i, AsmOp::NakedBlob)) return emit_naked(f, m, asm_arg(i), out);
@@ -1936,6 +2012,7 @@ void Executable::write(const char* path) {
     link.tcb = s_->tcb;
     link.debug = opts_.debug, link.input = opts_.input, link.cxx = opts_.cxx;
     link.symbols = opts_.symbols;
+    link.no_rvv = opts_.no_rvv;
     Vec<u8> text;
     Vec<CallFix> near;
     auto add = [&](const FuncCode& fc, IR::Function* f) {
