@@ -162,6 +162,8 @@ struct TemplateDecl {
     bool own_member_defs = false;
     bool sig_exact = false;
     bool deleted = false;
+    bool internal = false;     // a static function of a header, and one that other files read otherwise
+    bool view_exact = false;
     bool is_alias = false;
     u8 alias_simple = 0;
     u8 alias_self = 0;
@@ -3129,6 +3131,9 @@ class Parser {
     u32 read_of_line(u32 line) const;
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
+    usize seeing_unit() const;
+    bool exact_views_ = false;   // some function, template or enumerator of a header differs between files
+    bool other_units_template(const TemplateDef* td) const;
     bool view_hides(const void* p, bool enums = false) const;
     bool unit_hides(const void* p, usize unit, bool enums = false) const;
     bool unplaced_inst() const;

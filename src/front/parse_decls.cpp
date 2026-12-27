@@ -2043,7 +2043,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 if (accept(Tok::Assign)) v = const_int(conditional());
                 declare(id.sym, EntryKind::EnumConst, enum_ty, v, id.loc());
                 for (Entry& e : table_[id.sym])
-                    if (e.kind == EntryKind::EnumConst && e.p == enum_ty) e.exact = e.unit != 0;
+                    if (e.kind == EntryKind::EnumConst && e.p == enum_ty) exact_views_ |= e.exact = e.unit != 0;
                 if (!accept(Tok::Comma)) {
                     expect(Tok::RBrace);
                     break;

@@ -1493,10 +1493,11 @@ bool Parser::reads_have(const Vec<u32>& reads, u32 read) const {
 
 bool Parser::unseen_exact(const void* p) const {
     auto it = tu_view_decls_.find(p);
-    if (it == tu_view_decls_.end() || pos_ < tu_start_ || tu_count_ >= parse_setup.exact_reads->size()) return false;
-    const Vec<u32>& reads = (*parse_setup.exact_reads)[tu_count_];
+    usize unit = seeing_unit();
+    if (it == tu_view_decls_.end() || unit >= parse_setup.exact_reads->size()) return false;
+    const Vec<u32>& reads = (*parse_setup.exact_reads)[unit];
     return none_of(it->second, [&](Pair<u32, u32> e) {
-        return e.first == tu_count_ || (e.second && reads_have(reads, e.second));
+        return e.first == unit || (e.second && reads_have(reads, e.second));
     });
 }
 
@@ -1504,11 +1505,30 @@ bool Parser::unseen_exact(const void* p) const {
 bool Parser::unplaced_inst() const {
     return pos_ >= prog_end_ && (class_inst_depth_ || (fn_ && fn_->inst_depth));
 }
+// The unit whose readings of the headers count here. Tokens of an earlier unit's header are read again for this one's
+// template instances and default arguments, but for a function of that header itself it is the earlier one.
+usize Parser::seeing_unit() const {
+    if (pos_ >= tu_start_) return tu_count_;
+    u32 read = read_of_line(toks_[pos_].loc().line);
+    bool inst = fn_ && (fn_->inst_of || fn_->tmpl_inst || fn_->inst_depth);
+    return !read || (fn_ && !inst && read_of_line(fn_->loc.line) == read) ? unit_of(pos_) - 1 : tu_count_;
+}
+
+bool Parser::other_units_template(const TemplateDef* td) const {
+    usize unit = seeing_unit();
+    if (unit >= parse_setup.exact_reads->size()) return false;
+    const Vec<u32>& reads = (*parse_setup.exact_reads)[unit];
+    auto seen = [&](Pair<u32, u32> e) { return e.first == unit || (e.second && reads_have(reads, e.second)); };
+    if (seen({u32(unit_of(td->pos) - 1), read_of_line(toks_[td->pos].loc().line)})) return false;
+    auto it = tu_view_decls_.find(td);   // (where it was repeated)
+    return it == tu_view_decls_.end() || none_of(it->second, seen);
+}
+
 // Whether only other units declare e. Lookup prefers any other entry, but still takes e when there is none.
 bool Parser::entry_unseen(const Entry& e) const {
     if (e.exact) [[unlikely]] {
         if (matching_decl_ || unplaced_inst() || in_runtime()) return false;
-        usize unit = pos_ < tu_start_ ? unit_of(pos_) - 1 : tu_count_;
+        usize unit = seeing_unit();
         return e.unit != unit + 1 && unit < parse_setup.exact_reads->size()
             && (!e.read || !reads_have((*parse_setup.exact_reads)[unit], e.read));
     }
@@ -1553,7 +1573,7 @@ bool Parser::ns_view_hides(u64 id) const {
 }
 bool Parser::fn_view_hides(Func* f) {
     if (f->view_exact) [[unlikely]]
-        return pos_ < tu_start_ || unplaced_inst() ? f->exact_older : unseen_exact(f);
+        return unplaced_inst() ? f->exact_older : unseen_exact(f);
     if (pos_ < tu_start_ || unplaced_inst() || in_runtime()) return false;
     Vec<Pair<u32, u32>>& v = tu_view_decls_.find(f)->second;
     if (v.back().first == tu_count_) return false;

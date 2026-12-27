@@ -2874,6 +2874,15 @@ void Parser::template_decl(TemplateDef* pre) {
     }
     const Entry* e = lookup_prior(name);
     if (toks_[k - 1].kind != Tok::ColonColon) again_guard.td = td;
+    if (tu_main_lines_ && e && !e->rt && !in_runtime() && depth() == 0 && e->ns != td->ns)
+        for (const Entry& own : table_[name])   // (e is of a namespace that a directive names, or an inline one)
+            if (own.kind == EntryKind::Template && own.depth == 0 && own.ns == td->ns && !own.rt && !own.member
+                && !static_cast<TemplateDef*>(own.p)->is_class && static_cast<TemplateDef*>(own.p)->ns == td->ns) {
+                e = &own;
+                break;
+            }
+    if (view_filter_ && cxx() && !in_runtime() && depth() == 0 && class_body_depth_ == 0)
+        for (usize i = td->pos; i < k; ++i) td->internal |= toks_[i].kind == Tok::KwStatic;
     if (demand_reading_ && in_runtime() && e && !e->rt && name < table_.size())
         for (usize i = table_[name].size(); i-- > 0;)
             if (table_[name][i].rt && table_[name][i].depth == 0) {
@@ -2886,11 +2895,14 @@ void Parser::template_decl(TemplateDef* pre) {
         if (tu_main_lines_)
             for (TemplateDef* g = t; g; g = g->next)
                 for (TemplateDef* f : {g, g->def})
-                if (f && f->pos < tu_start_ && f->ns == td->ns && tu_first_difference(f->pos, td->pos, true) == SIZE_MAX) {
+                if (f && f->pos < tu_start_ && f->ns == td->ns && tu_first_difference(f->pos, td->pos, true) == SIZE_MAX
+                    && (!td->internal || same_template_head(f->pos, td->pos))) {
                     if (auto v = tu_view_decls_.find(td); v != tu_view_decls_.end() && f->deleted) {
                         auto seen = v->second.back();
                         tu_view_decls_[f].push_back(seen);
                     }
+                    if (f->internal && !f->deleted)
+                        tu_view_decls_[f].push_back({static_cast<u32>(tu_count_), read_of_line(toks_[td->pos].loc().line)});
                     return;
                 }
         if (!td->fwd_decl) {
@@ -2906,6 +2918,11 @@ void Parser::template_decl(TemplateDef* pre) {
                     && same_head(f, td, name) == 2)
                     return;
         }
+        if (td->internal)   // a macro makes this file's another function: each file has its own
+            for (TemplateDef* f = t; f; f = f->next)
+                if (f->internal && f->pos < tu_start_ && f->ns == td->ns && f->params.size() == td->params.size()
+                    && f->sig_params == td->sig_params && f->sig_shape == td->sig_shape && f->constraints() == td->constraints())
+                    f->view_exact = td->view_exact = exact_views_ = true;
         while (t->next && t->next->ns == td->ns && t->next->runtime == td->runtime) t = t->next;
         td->next = t->next;
         t->next = td;
@@ -4756,6 +4773,7 @@ StringView Parser::subst_memo_key(TemplateDef* td, const Vec<TArg>& given, usize
     key += in_runtime() ? 'r' : 'u';
     if (what == 'd') key += decl_types_lazy_ ? 'l' : 'e';
     key += std::to_string(i);
+    if (exact_views_) key += "@" + std::to_string(seeing_unit());
     if (simple == 2 || (td->owner && (has_bases(cur_class_) || has_bases(body_class_)))) {
         u64 ctx[3] = {reinterpret_cast<uptr>(cur_class_), reinterpret_cast<uptr>(body_class_), simple == 2 ? decl_seq_ : 0};
         key.append(reinterpret_cast<const char*>(ctx), sizeof ctx);
@@ -5063,6 +5081,7 @@ Type* Parser::instantiate_class(TemplateDef* td, Vec<TArg> args) {
     }
     if (args.size() < td->params.size()) {
         String dk = !ttp_lists_.empty() && targ_name_at_ && pos_ == targ_end_ ? String{} : class_dflt_key(td, args);
+        if (exact_views_ && !dk.empty()) dk += "@" + std::to_string(seeing_unit());   // (a default can name what files read otherwise)
         if (auto dm = dk.empty() ? td->dflt_memo.end() : td->dflt_memo.find(dk); dm != td->dflt_memo.end()) {
             args = dm->second;
         } else {
@@ -5306,6 +5325,7 @@ Type* Parser::instantiate_alias(TemplateDef* td, Vec<TArg> args) {
             context_free_key += '#';
             context_free_key += in_runtime() ? 'r' : 'u';
             context_free_key += decl_types_lazy_ ? 'l' : 'e';
+            if (exact_views_) context_free_key += "@" + std::to_string(seeing_unit());
             if (td->owner && has_bases(body_class_)) {
                 u64 cls = reinterpret_cast<uptr>(body_class_);
                 context_free_key.append(reinterpret_cast<const char*>(&cls), sizeof cls);
@@ -6785,6 +6805,7 @@ Vec<TArg> Parser::bind_placeholders(const TemplateDef* td) {
 
 bool Parser::deduce(TemplateDef* td, Vec<Expr*>& args, Vec<TArg>& out) {
     if (td->deleted && !td->owner && view_filter_ && !td->runtime && unseen_exact(td)) return false;
+    if (td->view_exact && other_units_template(td)) [[unlikely]] return false;
     for (usize i = 0; i < out.size() && i < td->params.size(); ++i)
         if (const TArg& a = out[i]; !a.ty && !a.obj && !a.fn && !a.tt && !a.vph && !td->params[i].is_type
             && !td->params[i].is_template && !td->params[i].is_pack) {

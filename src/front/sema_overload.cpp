@@ -643,7 +643,7 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
                         Func* nf = make();
                         nf->next_overload = f->next_overload;
                         if (read_of_line(f->loc.line)) {
-                            nf->next_overload = f, f->view_exact = f->exact_older = nf->view_exact = true;
+                            nf->next_overload = f, f->view_exact = f->exact_older = nf->view_exact = exact_views_ = true;
                             // (Not declared here: fn_view_hides noted that it was in sight, by the header's name.)
                             if (auto v = tu_view_decls_.find(f); v != tu_view_decls_.end())
                                 erase_if(v->second, [&](const Pair<u32, u32>& p) { return p.first == tu_count_ && !p.second; });
@@ -3613,8 +3613,8 @@ u32 Parser::two_phase_at(const Entry* e, const Vec<Expr*>& args, Func* fs, Templ
     usize visible = found, all = found;
     SrcLoc later{};
     for (; fs; fs = fs->next_overload)
-        all++, visible += !late_overload(fs->seq, fs->ns, at, args), later = later.line ? later : fs->loc;
-    for (; ts; ts = ts->next) all++, visible += !late_overload(ts->seq, ts->ns, at, args);
+        all++, visible += fs->view_exact || !late_overload(fs->seq, fs->ns, at, args), later = later.line ? later : fs->loc;
+    for (; ts; ts = ts->next) all++, visible += (ts->view_exact || !late_overload(ts->seq, ts->ns, at, args));
     if (visible == all) return UINT32_MAX;
     if (visible > 0) return at;
     if (soft_depth > 0) return UINT32_MAX;
@@ -3793,7 +3793,7 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
             return call_func(head, std::move(args), loc);
         }
         for (Func* f = head; f; f = f->next_overload)
-            if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
+            if (f->view_exact || !late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
         drop_unassociated_friends(cands, args);
     } else {
         TemplateDef* first = static_cast<TemplateDef*>(e->p);
@@ -3803,7 +3803,7 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
         u32 at = two_phase_at(e, args, explicit_args ? nullptr : first->plain, first, cands.size(), callee.line ? callee : loc);
         if (!explicit_args) {
             for (Func* f = first->plain; f; f = f->next_overload)
-                if (!late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
+                if (f->view_exact || !late_overload(f->seq, f->ns, at, args)) cands.push_back(f);
             if (e->ns != first->ns && first->name < table_.size())
                 for (const Entry& o : table_[first->name])
                     if (o.kind == EntryKind::Func && o.ns == e->ns && o.depth == e->depth)
@@ -3819,13 +3819,13 @@ Expr* Parser::call_overload_set_impl(const Entry* e0, Vec<Expr*>& args, Vec<TArg
         Vec<TemplateDef*> seen;
         for (usize h = 0; h < heads.size(); ++h) {
             if (heads[h] != first && !explicit_args)
-                append_chain(cands, heads[h]->plain, [&](const Func* f) { return !late_overload(f->seq, f->ns, at, args); });
+                append_chain(cands, heads[h]->plain, [&](const Func* f) { return f->view_exact || !late_overload(f->seq, f->ns, at, args); });
         for (TemplateDef* td = heads[h]; td; td = td->next) {
             if (heads.size() > 1) {
                 if (contains(seen, td)) break;
                 seen.push_back(td);
             }
-            if (late_overload(td->seq, td->ns, at, args)) continue;
+            if (!td->view_exact && late_overload(td->seq, td->ns, at, args)) continue;   // (deduce goes by the file)
             user_tmpl |= !td->runtime && !td->ns && first->plain && first->plain->runtime && !in_runtime() && !explicit_args;
             if (ruled_out(td, args)) continue;
             Vec<TArg> bound = explicit_args ? *explicit_args : Vec<TArg>{};
