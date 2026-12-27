@@ -3075,6 +3075,7 @@ class Parser {
     bool unit_defines_tag(u32 name);
     bool tu_unit_defines_same(u32 name, u32 ns, usize pos, usize head = 0, bool enums = false);
     bool same_word(usize a, usize b) const;
+    bool same_file_name(const Token& x, const Token& y) const;
     bool is_final_at(usize k) const { return toks_[k].kind == Tok::Ident && toks_[k].sym == S_final; }
     bool same_template_head(usize a, usize b) const;
     struct TuEnum {

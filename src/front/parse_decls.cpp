@@ -6759,9 +6759,35 @@ void Parser::tu_redefinition(Func* f, bool is_inline, SrcLoc loc) {
     fatal(loc, "multiple definition of '{}'", sig);
 }
 
+// `dir/../dir/a.h` as `dir/a.h`.
+static String plain_path(StringView p) {
+    Vec<StringView> parts;
+    for (usize i = 0; i <= p.size();) {
+        usize e = min(p.find('/', i), p.size());
+        StringView s = p.substr(i, e - i);
+        if (s == ".." && !parts.empty() && !parts.back().empty() && parts.back() != "..") parts.pop_back();
+        else if (s != "." && (!s.empty() || i == 0)) parts.push_back(s);
+        i = e + 1;
+    }
+    String r;
+    for (usize i = 0; i < parts.size(); ++i) r += i ? "/" : "", r += parts[i];
+    return r;
+}
+
+// Whether two strings are __FILE__ in one header, which two files can reach by different paths.
+bool Parser::same_file_name(const Token& x, const Token& y) const {
+    for (const Token* t : {&x, &y}) {
+        const char* file = nullptr;
+        u32 line = 0;
+        if (!diag_line_file(t->loc().line, &file, &line) || !file || lx_.strings[t->str] != file) return false;
+    }
+    return plain_path(lx_.strings[x.str]) == plain_path(lx_.strings[y.str]);
+}
+
 bool Parser::same_word(usize a, usize b) const {
     const Token &x = toks_[a], &y = toks_[b];
     bool same = x.kind == y.kind && x.suffix == y.suffix;
+    if (same && x.kind == Tok::StrLit && lx_.strings[x.str] != lx_.strings[y.str]) return same_file_name(x, y);
     if (same && (x.kind == Tok::StrLit || x.kind == Tok::PPNumber)) return lx_.strings[x.str] == lx_.strings[y.str];
     if (same && (x.kind == Tok::Ident || x.kind == Tok::IntLit || x.kind == Tok::FloatLit || x.kind == Tok::CharLit))
         return x.ival == y.ival;
