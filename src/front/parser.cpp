@@ -1670,7 +1670,9 @@ void Parser::end_translation_unit() {
         }
     };
     finish_referenced();
+    if (unit_langs_) set_lang(true);   // (templates' instances)
     define_decl_only_instances();
+    if (unit_langs_) set_lang(lang_at(pos_ - 1));
     finish_referenced();
     fid_unit_start_ = func_by_id_.size();
     poly_unit_start_ = poly_classes_.size();

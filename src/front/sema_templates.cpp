@@ -9524,7 +9524,7 @@ void Parser::drain_lazy() {
             Func* f = lazy_queue_.back();
             lazy_queue_.pop_back();
             if (f->body) continue;
-            if (unit_langs_ && f->lazy) set_lang(lang_at(f->lazy->pos));
+            if (unit_langs_) set_lang(!f->lazy || lang_at(f->lazy->pos));   // (without its own text: a template's)
             parse_lazy(f);
         }
         if (unit_langs_) set_lang(lang);
