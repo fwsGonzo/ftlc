@@ -3493,16 +3493,18 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         }
 #endif
         if (opt.native_object) {
+            if (!undefined_uses.empty()) link_again(prog, undefined_uses);
             for (auto u : undefined_uses) {
                 Func* f = u.fn;
                 auto scalar = [](const Type* t) { return t->is_scalar() && t->size <= 8; };
                 if ((cxx && !f->extern_c && f->c_linkage != 1) || f->ty->variadic ||
                     (f->ty->base->kind != TypeKind::Void && !scalar(f->ty->base)) ||
                     !std::ranges::all_of(f->ty->params, scalar))
-                    fatal(f->loc, "native import '{}' needs a fixed C signature: extern \"C\", no '...', and only types of C's "
+                    error(f->loc, "native import '{}' needs a fixed C signature: extern \"C\", no '...', and only types of C's "
                                   "by value", u.irf->name);
                 mod.host_imports[u.irf].second = interner().name(f->name);
             }
+            if (diag_errors()) diag_finish();
         } else if (!undefined_uses.empty() && !opt.assembly) {
             link_again(prog, undefined_uses);
             IR::report_undefined(prog, undefined_uses, lo.units);

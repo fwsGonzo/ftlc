@@ -56,5 +56,14 @@ for level in -O0 -O3; do
         test -s "$out/$level.bgra"
     fi
 done
+# An archive member that only a template's explicit instance needs is linked, not imported.
+printf 'template <int W> struct Mach { Mach(); ~Mach(); int run(); };\n' > "$out/mach.h"
+printf '#include "mach.h"\ntemplate <int W> Mach<W>::Mach() {}\ntemplate <int W> Mach<W>::~Mach() {}\ntemplate <int W> int Mach<W>::run() { return W; }\ntemplate struct Mach<8>;\n' > "$out/mach.cpp"
+printf '#include "mach.h"\nint main() { Mach<8> m; return m.run() - 8; }\n' > "$out/usemach.cpp"
+for f in mach usemach; do "$compiler" -c "$out/$f.cpp" -o "$out/$f.o"; done
+ar qcS "$out/mach.a" "$out/mach.o"
+"$compiler" --native-object "$out/usemach.o" "$out/mach.a" -o "$out/whole.o"
+cc -no-pie -pthread "$out/whole.o" -o "$out/whole"
+"$out/whole"
 if [ -e "$out/-O3.bgra" ]; then cmp "$out/-O0.bgra" "$out/-O3.bgra"; fi
 echo "native object: passed${skipped[*]:+ (not run here: ${skipped[*]})}"
