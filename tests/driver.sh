@@ -55,5 +55,9 @@ printf '#include "h1.h"\n#include "h2.h"\nint part(int x) { switch (x) { case 5 
 printf '#include "h2.h"\nint part(int); int main(void) { return part(1) - one_more(); }\n' | sed 's/one_more()/two() - 1/' > whole.c
 "$cc" -Wall -c part.c -o part.o 2> log; check 73-compile "$(grep -c warning: log)" 4
 "$cc" -Wall --color=never part.o whole.c -o whole 2> log; check 73-link "$(grep -c warning: log) $(grep -c 'warning:.*unused2' log)" "1 1"
+printf '#include <ctype.h>\n#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\nstatic int down(const void* a, const void* b) { return *(const int*)b - *(const int*)a; }\nint work(char* out, unsigned n) {\n    int* v = malloc(3 * sizeof *v);\n    for (int i = 0; i < 3; ++i) v[i] = i;\n    qsort(v, 3, sizeof *v, down);\n    memset(out, 0, n);\n    snprintf(out, n, "n%%d", v[0]);\n    out[0] = (char)toupper(out[0]);\n    free(v);\n    return (int)strlen(out) + (int)sqrt(16.0);\n}\n' > lib.c
+printf '#include <cstdio>\n#include <string>\nextern "C" int work(char* out, unsigned n);\nint main() { char b[8]; int r = work(b, sizeof b); std::string s = b; std::printf("%%s %%d", s.c_str(), r); }\n' > lib.cpp
+check mixed-c-first "$("$cc" run lib.c lib.cpp -- 2> log)" "N2 6"
+check mixed-c-last "$("$cc" run lib.cpp lib.c -- 2> log)" "N2 6"
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
