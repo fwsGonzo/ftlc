@@ -5922,7 +5922,7 @@ void Parser::top_level() {
                         if (m->cls != c || m->body || m->tmpl_inst || m->implicit || m->defaulted || m->req_unsat
                             || !deferred_constraint_holds(m))
                             continue;
-                        if (m->lazy) continue;
+                        if (m->lazy && !own_file_body(m)) continue;
                         if (m->queued) lazy_queue_.push_back(m);
                         else use(m);
                     }
@@ -6039,6 +6039,7 @@ void Parser::top_level() {
             if (!made && unit_base_files.size() > 1) {
                 pos_ = at + 1;
                 Vec<Pair<TemplateDef*, Vec<TArg>>> picks;
+                Vec<Func*> members;
                 Type* ty = nullptr;
                 softly([&] {
                     DeclSpec ds = decl_spec();
@@ -6053,6 +6054,14 @@ void Parser::top_level() {
                         for (TemplateDef* m : c->sd->member_templates)
                             if (m->name == name && !m->is_class) tds.push_back(m);
                     }
+                    if (Type* c = qual_class_; name && c && c->is_struct() && c->sd && c->sd->tmpl && ty->kind == TypeKind::Func) {
+                        complete_lazy(c);
+                        lazy_named(c->sd, name);
+                        for (Func* m : c->sd->methods)
+                            if (m->method == name && m->cls == c && !m->body && !m->tmpl_inst && same_visible_params(m, ty)
+                                && (!m->lazy || own_file_body(m)))
+                                members.push_back(m);
+                    }
                     qual_class_ = nullptr;
                     if (te && te->kind == EntryKind::Template)
                         for (auto* td = static_cast<TemplateDef*>(te->p); td; td = td->next) tds.push_back(td);
@@ -6065,6 +6074,7 @@ void Parser::top_level() {
                     }
                     return true;
                 });
+                for (Func* m : members) use(m);
                 for (auto& [td, got] : picks)
                     if (Func* f = instantiate_func(td, template_args(td, got)); f && same_visible_params(f, ty)) {
                         use(f);
@@ -6814,6 +6824,13 @@ usize Parser::tu_first_difference(usize a, usize b, bool to_semi) const {
         if (x.kind == Tok::LBrace) ++depth;
         if (x.kind == Tok::RBrace && depth && --depth == 0) return SIZE_MAX;
     }
+}
+
+// Whether a function's body stands in the file itself. What the file instantiates explicitly is then made while its own
+// names are in sight; a header's body reads the same later.
+bool Parser::own_file_body(const Func* f) const {
+    return f->lazy && f->lazy->pos >= tu_start_ && in_tu_main(toks_[f->lazy->pos].loc())
+        && !in_group_header(toks_[f->lazy->pos].loc());
 }
 
 // Whether two bodies of a class, which differ, do so in member functions' bodies only.
