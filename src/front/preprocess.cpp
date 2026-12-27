@@ -4527,7 +4527,14 @@ struct Preprocessor {
         no_new_read = false;
         for (const Frame& f : frames)
             if (program_files->id[f.file] == id) {
-                for (usize k = open_reads.size(); k-- > 0 && read_file[open_reads[k].n] != id;) open_reads[k].kept = false;
+                usize k = open_reads.size();
+                while (k-- > 0 && read_file[open_reads[k].n] != id) open_reads[k].kept = false;
+                // A header that includes the one around it: a unit that has it by way of another header has both.
+                if (k != SIZE_MAX && k + 1 < open_reads.size()) {
+                    u32 around = open_reads[k].n;
+                    reads_inside[open_reads.back().n].push_back(around);
+                    if (!replaying) read_log.push_back({read_guard_sym[around], around, 2, {}});
+                }
                 return true;
             }
         if (program_files->id[cur_file] == id) return true;
