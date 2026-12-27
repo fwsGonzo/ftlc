@@ -617,6 +617,8 @@ Func* Parser::declare_func_impl(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& param
         }
         if (unit_langs_ && !cur_ns_ && c_linkage()) {
             u8 lang = cxx() ? 2 : 1;
+            // (A C file's own static function is none of the other files'.)
+            if (!cxx() && decl_internal_ && !tu_funcs_.contains(head)) return declared_anew();
             for (Func* f = head; f; f = f->next_overload)
                 if (f->c_linkage && f->c_linkage != lang
                     && !(same_signature(f->ty, ty) && !cv_differs(f) && same_type(f->ty->base, ty->base))) {
