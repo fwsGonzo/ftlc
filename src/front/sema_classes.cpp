@@ -2046,9 +2046,10 @@ Type* Parser::class_body(Type* st, u32 name) {
     } basing{basing_};
     basing_.push_back(sd);
     bool hidden = class_key_before(toks_, pos_) == Tok::KwClass;
-    auto dependent_name = [&](u32 s) {
+    // (With arguments, the template's own name is as dependent as they are: `Meta<int>` in Meta<T*> is not.)
+    auto dependent_name = [&](u32 s, bool args) {
         for (Type* c = st; c && c->is_struct(); c = c->sd->outer ? c->sd->outer : c->sd->local_in) {
-            if (c->sd->tmpl && c->sd->tmpl->name == s) return true;
+            if (!args && c->sd->tmpl && c->sd->tmpl->name == s) return true;
             if (std::ranges::contains(c->sd->bindings, s, &Pair<u32, TArg>::first)) return true;
             if (Func* f = c->sd->local_fn;
                 f && f->inst_of && std::ranges::contains(f->inst_of->params, s, &TParamDef::sym))
@@ -2060,7 +2061,7 @@ Type* Parser::class_body(Type* st, u32 name) {
         if (!cxx() || in_runtime()) return false;
         for (usize q = from; q < to; ++q)
             if (toks_[q].kind == Tok::Ident && !(q > from && toks_[q - 1].kind == Tok::ColonColon)
-                && dependent_name(toks_[q].sym))
+                && dependent_name(toks_[q].sym, toks_[q + 1].kind == Tok::Lt))
                 return true;
         return false;
     };
