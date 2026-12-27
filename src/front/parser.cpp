@@ -122,6 +122,8 @@ Program Parser::run() {
                     m->queued = true, lazy_queue_.push_back(m);
             drain_lazy();
         }
+        for (const auto& [sym, at] : asm_funcs_) prog_.asm_defs.push_back(sym);
+        sort(prog_.asm_defs);
     }
     f64 fv;
     for (auto [init, g, loc, name, instance] : constexpr_dyn_)

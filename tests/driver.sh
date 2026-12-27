@@ -88,13 +88,19 @@ if command -v ar > /dev/null; then
     "$cc" usemach.o mach.a -o usemach 2>> log && ./usemach; check archive-explicit-instance $? 0
     for f in made main; do "$cc" -c "$here/multi/explicit_instance_of_header_members/$f.cpp" -o "$f.o" 2>> log; done; rm -f made.a; ar qcS made.a made.o
     "$cc" main.o made.a -o usemade 2>> log && ./usemade; check archive-instance-by-address $? 0
-    # Members that only an address or an inline virtual function asks for.
+    # Members that only an address, an inline virtual function, or assembly's symbol asks for.
     printf 'struct Big { int a[8]; ~Big(); };\nusing Fn = Big (*)(int);\nBig one(int);\nextern "C" int two(int);\nint kept(Fn f);\nstruct V { virtual int f() { return two(1); } virtual ~V() {} };\nstatic int r = kept(one);\nint main() { V* v = new V; return r + v->f() - 3; }\n' > needs.cpp
     printf 'struct Big { int a[8]; ~Big(); };\nBig one(int v) { return {{v}}; }\n' > has1.cpp
     printf 'extern "C" int two(int v) { return v + 1; }\n' > has2.cpp
     printf 'struct Big { int a[8]; ~Big(); };\nBig::~Big() {}\nint kept(Big (*f)(int)) { return f(1).a[0]; }\n' > has3.cpp
     for f in needs has1 has2 has3; do "$cc" -c $f.cpp -o $f.o 2>> log; done; rm -f has.a; ar qcS has.a has1.o has2.o has3.o
     "$cc" needs.o has.a -o needs 2>> log && ./needs; check archive-by-use $? 0
+    if [ "$(uname -m)" = x86_64 ]; then
+        printf '.text\n.global add_asm\nadd_asm:\n    lea (%%rdi,%%rsi), %%rax\n    ret\n' > add.S
+        printf 'long add_asm(long, long);\nint main(void) { return add_asm(40, 2) != 42; }\n' > useadd.c
+        "$cc" -c add.S -o add.o 2>> log; "$cc" -c useadd.c -o useadd.o 2>> log; rm -f add.a; ar qcS add.a add.o
+        "$cc" useadd.o add.a -o useadd 2>> log && ./useadd; check archive-asm $? 0
+    fi
 fi
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
