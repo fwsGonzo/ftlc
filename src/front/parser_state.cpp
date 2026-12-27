@@ -998,6 +998,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
     // (A using-declaration of a header's static constant: each unit has its own.)
     no_conflict |= bringing_ && kind == EntryKind::Var && depth() == 0 && !stack.empty()
         && stack.back().kind == EntryKind::Var && stack.back().unit && stack.back().unit != tu_count_ + 1;
+    // (A typedef that only other units' headers declare otherwise.)
+    no_conflict |= cxx() && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !stack.empty()
+        && stack.back().kind == EntryKind::Type && stack.back().unit && entry_unseen(stack.back())
+        && !class_head_name(static_cast<Type*>(p), sym) && !class_head_name(static_cast<Type*>(stack.back().p), sym);
     if (!stack.empty() && stack.back().depth == depth() && kind != EntryKind::Func
         && stack.back().kind != EntryKind::Func && !shadows_runtime && kind != EntryKind::Namespace
         && (depth() > 0 || stack.back().ns == cur_ns_)
@@ -1322,15 +1326,20 @@ const Entry* Parser::lookup_ns_memo(const Vec<Entry>& st, u32 sym) const {
 }
 
 const Entry* Parser::lookup_global_entry(const Vec<Entry>& st) const {
+    const Entry* unseen = nullptr;
     for (usize i = st.size(); i-- > 0;) {
         if ((st[i].depth != 0 && st[i].depth < floor_) || type_lookup_hides(st[i])) continue;
+        if (st[i].unit && st.size() > 1 && entry_unseen(st[i])) [[unlikely]] {
+            if (!unseen) unseen = &st[i];
+            continue;
+        }
         if (st[i].depth == 0 && !st[i].rt && in_runtime()) {
             for (usize j = i; j-- > 0;)
                 if (st[j].depth == 0 && st[j].rt) return &st[j];
         }
         return &st[i];
     }
-    return nullptr;
+    return unseen;
 }
 
 Type* Parser::qualified_class_before(usize k) const {
