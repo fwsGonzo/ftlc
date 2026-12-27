@@ -3946,6 +3946,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
     void using_directive();
     bool starts_with_functional_cast(usize k);
+    bool simple_cast_is_value(usize k);
+    bool cast_operand_is_value(usize p);
     bool vector_size_marker(usize k) const;
     int member_names_type(usize from, usize colon, u32 m);
     bool list_is_parameter_decls(usize k) const;

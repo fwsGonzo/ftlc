@@ -24,9 +24,6 @@ cxx/attributes_before_constructor_template.cpp: member reference type 'const KV*
 cxx/constants_captured.cpp: other output
 cxx/const_prvalues.cpp: other output
 cxx/coroutine_statements.cpp: other output
-cxx/declaration_or_value.cpp: expected ')' but found '('
-cxx/empty_bases_after_captures.cpp: static assertion failed
-cxx/empty_pack_as_initializer.cpp: expected ')' but found '('
 cxx/lib-guides.cpp: dereferencing 'void*'
 cxx/lib-names.cpp: use of undeclared identifier 'sort'
 cxx/lib-stdfloat.cpp: static assertion failed

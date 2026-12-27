@@ -2983,6 +2983,67 @@ bool Parser::list_is_parameter_decls(usize k) const {
     }
 }
 
+// A type starts at k: is it T(value), not the declaration of a parameter?
+bool Parser::simple_cast_is_value(usize k) {
+    usize e = k;
+    while (peek(e).kind == Tok::KwUnsigned || peek(e).kind == Tok::KwSigned || peek(e).kind == Tok::KwLong
+           || peek(e).kind == Tok::KwShort || peek(e).kind == Tok::KwInt || peek(e).kind == Tok::KwChar
+           || peek(e).kind == Tok::KwDouble || peek(e).kind == Tok::KwFloat || peek(e).kind == Tok::KwBool)
+        ++e;
+    if (e == k && peek(k).kind == Tok::Ident && peek(k + 1).kind == Tok::LParen && !is_ident(S_decltype, k)) ++e;
+    if (e == k) return starts_with_functional_cast(k);
+    return peek(e).kind == Tok::LParen ? cast_operand_is_value(e) : peek(e).kind == Tok::LBrace;
+}
+
+// The parentheses at p follow a type: do they hold a value? What can be a declarator or a list of parameters is one.
+bool Parser::cast_operand_is_value(usize p) {
+    auto ends = [&](usize k) { return peek(k).kind == Tok::RParen || peek(k).kind == Tok::Comma; };
+    auto suffix = [&](usize k) { return peek(k).kind == Tok::LParen || peek(k).kind == Tok::LBrack; };
+    Tok t1 = peek(p + 1).kind, t2 = peek(p + 2).kind;
+    if (t1 == Tok::RParen) return false;
+    usize past = paren_close(p) + 1;
+    Tok a = peek(past).kind;
+    if (((a >= Tok::Dot && a <= Tok::Question) || (a >= Tok::Plus && a <= Tok::Caret) || (a >= Tok::Lt && a <= Tok::Shr))
+        && !((a == Tok::Amp || a == Tok::AmpAmp) && ends(past + 1)))
+        return true;
+    if (is_ident(S_decltype, p + 1)) return simple_cast_is_value(p + 1);
+    if (t1 == Tok::LBrack) return !paren_array_declarator(p);
+    if (t1 == Tok::Ident || (t1 == Tok::ColonColon && t2 == Tok::Ident)) {
+        usize m = past_name_qualifiers(p + 1 + (t1 == Tok::ColonColon));
+        if (peek(m - 1).kind == Tok::ColonColon && peek(m).kind == Tok::Star) return false;
+        if (t1 == Tok::ColonColon) return true;
+        if (t2 == Tok::RParen) return false;
+        if (t2 == Tok::LParen) {
+            usize next = paren_close(p + 2) + 1;
+            if (!ends(next)) return !suffix(next);
+            if (is_type_start(p + 1)) return simple_cast_is_value(p + 1);
+            return peek(p + 3).kind != Tok::RParen && peek(p + 3).kind != Tok::Ellipsis
+                && (!is_type_start(p + 3) || simple_cast_is_value(p + 3));
+        }
+        if (t2 == Tok::LBrack) {
+            usize next = p + 2;
+            while (peek(next).kind == Tok::LBrack) next = closer(pos_ + next) - pos_ + 1;
+            return !ends(next) && !suffix(next);
+        }
+        return true;
+    }
+    if (t1 == Tok::Star || t1 == Tok::Amp || t1 == Tok::AmpAmp) {
+        usize m = p + 1;
+        while (peek(m).kind == Tok::Star || peek(m).kind == Tok::Amp || peek(m).kind == Tok::AmpAmp) ++m;
+        m += peek(m).kind == Tok::ColonColon;
+        while (peek(m).kind == Tok::Ident && peek(m + 1).kind == Tok::ColonColon) m += 2;
+        return peek(m).kind == Tok::Ident && !ends(m + 1) && !suffix(m + 1);
+    }
+    if (t1 == Tok::LParen) {
+        usize next = paren_close(p + 1) + 1;
+        return ends(next) ? cast_operand_is_value(p + 1) : !suffix(next);
+    }
+    if (is_type_start(p + 1)) return simple_cast_is_value(p + 1);
+    return t1 == Tok::IntLit || t1 == Tok::FloatLit || t1 == Tok::CharLit || t1 == Tok::StrLit || t1 == Tok::ColonColon
+        || t1 == Tok::Plus || t1 == Tok::Minus || t1 == Tok::Bang || t1 == Tok::Tilde || t1 == Tok::PlusPlus
+        || t1 == Tok::MinusMinus || t1 == Tok::KwSizeof || t1 == Tok::KwTrue || t1 == Tok::KwFalse || t1 == Tok::KwNullptr;
+}
+
 bool Parser::starts_with_functional_cast(usize k) {
     if (!cxx()) return false;
     usize j = k;
@@ -2996,39 +3057,7 @@ bool Parser::starts_with_functional_cast(usize k) {
             ++b;
         if (b == j && is_ident(S_decltype, j) && peek(j + 1).kind == Tok::LParen)
             b = paren_close(j + 1) + 1;
-        if (b > j && peek(b).kind == Tok::LParen) {
-            while (peek(b + 1).kind == Tok::LParen && peek(paren_close(b + 1) + 1).kind == Tok::RParen) ++b;
-            Tok t1 = peek(b + 1).kind, t2 = peek(b + 2).kind;
-            if (t1 == Tok::LParen) {
-                Tok after = peek(paren_close(b + 1) + 1).kind;
-                return after != Tok::LParen && after != Tok::LBrack;
-            }
-            if (t1 == Tok::Ident && t2 == Tok::LParen) {
-                Tok arg = peek(b + 3).kind;
-                return peek(paren_close(b + 2) + 1).kind != Tok::RParen
-                    || (arg != Tok::RParen && arg != Tok::Ellipsis && !is_type_start(b + 3));
-            }
-            if (t1 == Tok::Ident || (t1 == Tok::ColonColon && t2 == Tok::Ident)) {
-                usize m = b + 1 + (t1 == Tok::ColonColon);
-                m = past_name_qualifiers(m);
-                if (peek(m - 1).kind == Tok::ColonColon && peek(m).kind == Tok::Star) return false;
-                if (t1 == Tok::ColonColon) return true;
-                if (t2 == Tok::RParen) {
-                    Tok a = peek(b + 3).kind;
-                    return (a >= Tok::Dot && a <= Tok::Question) || (a >= Tok::Plus && a <= Tok::Caret)
-                        || (a >= Tok::Lt && a <= Tok::Shr);
-                }
-                return t2 != Tok::LBrack;
-            }
-            if (t1 == Tok::Star && (t2 == Tok::Ident || t2 == Tok::ColonColon)) {
-                usize m = b + 2 + (t2 == Tok::ColonColon);
-                while (peek(m).kind == Tok::Ident && peek(m + 1).kind == Tok::ColonColon) m += 2;
-                Tok a = peek(m + 1).kind;
-                return peek(m).kind == Tok::Ident && a != Tok::RParen && a != Tok::LParen && a != Tok::LBrack;
-            }
-            return t1 == Tok::IntLit || t1 == Tok::FloatLit || t1 == Tok::CharLit || t1 == Tok::StrLit
-                || t1 == Tok::ColonColon || t1 == Tok::Minus || t1 == Tok::Bang || t1 == Tok::Tilde;
-        }
+        if (b > j && peek(b).kind == Tok::LParen) return cast_operand_is_value(b);
     }
     usize name_start = j;
     usize qe;
