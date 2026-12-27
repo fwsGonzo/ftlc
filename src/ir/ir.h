@@ -749,6 +749,7 @@ struct Global {
     bool tls = false;
     bool lazy_guard = false;
     bool readonly = false;
+    bool imported = false;   // (--native-object) the address of the C library's object of this name
     String section;
     struct Reloc {
         u32 offset;

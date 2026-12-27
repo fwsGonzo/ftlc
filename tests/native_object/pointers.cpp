@@ -117,6 +117,17 @@ int main() {
     }
     CHECK(echo(twice) == twice && echo(nullptr) == nullptr);
 
+    // Its variables, by name and from tables.
+    static int* const counts[] = {nullptr, &shared_count};
+    static const char* const* const second = shared_names + 1;
+    CHECK(shared_count == 3 && counts[1] == &shared_count);
+    count_shared();
+    CHECK(shared_count == 4 && *counts[1] == 4);
+    shared_count = 7;
+    count_shared();
+    CHECK(*counts[1] == 8 && !std::strcmp(shared_names[0], "zero") && !std::strcmp(*second, "one"));
+    CHECK(shared_corner.x == 1 && shared_corner.z == 3 && add(shared_corner, shared_corner).y == 4);
+
     int caught = 0, total = 0;
     CHECK(sum(6, parse, &caught) == 6 && caught == 9);
     caught = 0;

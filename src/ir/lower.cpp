@@ -294,6 +294,11 @@ struct LowerShared {
     UnorderedMap<const Var*, i64> section_at{};
 };
 
+// Whether an undefined variable can be one of a C library's. (The names of C++ and of FTLC's own are not.)
+static bool importable(const Var* v) {
+    return native_object && !v->tls && interner().name(v->name).find_first_of(":.<") == StringView::npos;
+}
+
 static Vec<Pair<Var*, u32>> section_bounds(Program& prog) {
     UnorderedMap<StringView, u32> named;
     for (auto [v, s] : prog.section_vars)
@@ -403,6 +408,11 @@ class Lowerer {
                     break;
                 }
             mod.lazy_guards |= g->lazy_guard;
+            if (g->undefined && importable(g)) {
+                gl.imported = true, gl.zero = gl.readonly = false;
+                gl.size = gl.align = u32(target_ptr_size);
+                gl.data.assign(gl.size, 0);
+            }
             for (auto& r : g->relocs) {
                 if (r.target && r.target->weak_undef) [[unlikely]] {
                     u64 v = u64(r.addend);
@@ -2543,8 +2553,10 @@ class Lowerer {
             case ExprKind::Var:
                 if (e->var->weak_undef) [[unlikely]]
                     return iconst(0, ptr_ty);
-                if (e->var->undefined && !names_statics(e->var->ty)) [[unlikely]]
-                    refs_.undefined.push_back(e->var);
+                if (e->var->undefined) [[unlikely]] {
+                    if (importable(e->var)) return load(Types::ptr(void_type), global_addr(e->var->id));
+                    if (!names_statics(e->var->ty)) refs_.undefined.push_back(e->var);
+                }
                 return e->var->global ? var_addr(e->var) : var_slot(e->var);
             case ExprKind::Deref: return value(e->a);
             case ExprKind::Member:

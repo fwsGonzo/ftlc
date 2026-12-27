@@ -71,3 +71,7 @@ int on_thread(int (*f)(int), int v) {
 }
 int (*echo(int (*f)(int)))(int) { return f; }
 int same_twice(int v) { return 2 * v; }
+int shared_count = 3;
+const char* const shared_names[] = {"zero", "one"};
+const Vec3 shared_corner = {1, 2, 3};
+void count_shared(void) { ++shared_count; }

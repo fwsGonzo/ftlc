@@ -12,6 +12,11 @@ typedef struct { double at; int id; } Mixed;            // one of each
 typedef struct { int8_t a, b, c; } Small;               // part of a register
 typedef struct { long v[5]; } Large;                    // memory
 
+extern int shared_count;                                // variables of C's
+extern const char* const shared_names[];
+extern const Vec3 shared_corner;
+void count_shared(void);
+
 typedef Counters (*Block)(void* cpu, uint64_t count, uint64_t max, uint64_t pc);
 typedef struct {
     uint8_t (*load)(void* cpu, uint64_t at);

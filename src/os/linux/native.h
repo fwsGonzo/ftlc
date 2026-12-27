@@ -61,11 +61,19 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
         rel[k].push_back({at, (u64(a.symbol) << 32) | type, a.offset + addend});
     };
     constexpr u32 abs64 = 1, pc32 = 2, plt32 = 4, abs32 = 11, tpoff32 = 23;
+    // An imported object's own global holds its address, for the code. Another global's initializer names the object.
+    Vec<Address> named = globals;
+    for (usize i = 0; i < live.size(); ++i) {
+        if (!live[i] || !m.globals[i].imported) continue;
+        named[i] = {u32(symbols.size()), 0};
+        symbols.push_back({name(m.globals[i].name), ELF64_ST_INFO(STB_GLOBAL, STT_NOTYPE), 0, SHN_UNDEF, 0, 0});
+        fix(globals[i].symbol, u64(globals[i].offset), abs64, named[i], 0);
+    }
     for (usize i = 0; i < live.size(); ++i) {
         if (!live[i]) continue;
         for (const auto& r : m.globals[i].relocs)
             fix(globals[i].symbol, globals[i].offset + r.offset, abs64,
-                r.global_index >= 0 ? globals[r.global_index] : literals[r.string_index], r.addend);
+                r.global_index >= 0 ? named[r.global_index] : literals[r.string_index], r.addend);
     }
     // jmp rel32 in each slot; its address is known here, and so the linker sees a 32-bit absolute one.
     for (usize k = 0; k < m.fn_entries.size(); ++k) {

@@ -8721,7 +8721,7 @@ void key_global(KeyWords& h, const Module& m, i64 g, bool bytes, const CodeRefs*
     h.field(dot + 1 < x.name.size() && dot && dot != StringView::npos && x.name[dot] == '.' ? StringView(x.name).substr(0, dot) : StringView(x.name));
     if (bytes) key_bytes(h, x.data);
     key_u64(h, u64(x.size) | u64(x.align) << 32);
-    key_u64(h, u64(x.zero) | u64(x.tls) << 1);
+    key_u64(h, u64(x.zero) | u64(x.tls) << 1 | u64(x.imported) << 2);
     if (bytes) {
         key_u64(h, x.relocs.size());
         for (const Global::Reloc& r : x.relocs) {

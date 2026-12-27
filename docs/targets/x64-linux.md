@@ -26,6 +26,7 @@ cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
 
 - An undefined function with C linkage comes from the libraries. Numbers, pointers and C structs go both ways by value;
   a function that takes `...` cannot be called.
+- So does an undefined C variable.
 - Function pointers work both ways, also in structs and arrays: the program can call one that a library returns or
   stores, and a library, or code made at run time, can call the program's. Not callable: a function that takes `...`, or
   takes or returns by value a class that is not trivially copyable or a 32- or 64-byte vector. Such a call ends the
