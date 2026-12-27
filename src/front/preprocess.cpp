@@ -4291,6 +4291,11 @@ struct Preprocessor {
         };
         for (usize k = open_reads.size(); k-- > 0;) {
             OpenRead& r = open_reads[k];
+            if (value == "\x07") {
+                if (r.included.contains(read_file[via])) return;
+                note_needs(r, via);
+                continue;
+            }
             u32 o = r.defined.contains(sym) ? ~0u : own(r);
             if (o == ~0u) return;
             bool cond = o && !via && !value.starts_with('\x06');
@@ -4300,6 +4305,29 @@ struct Preprocessor {
             if (std::ranges::contains(noted, v)) return;
             noted.push_back(v), r.deps.push_back({sym, w, v});
             if (!via) via = r.n;
+        }
+    }
+    static void note_needs(OpenRead& r, u32 read) {
+        Vec<String>& noted = r.dep_keys[read];
+        if (noted.empty()) noted.push_back("\x07"), r.deps.push_back({0, read, "\x07"});
+    }
+    // The unit has read `n` already, and would read it differently here, after what an open read defined: that open
+    // read is for units that have the file of `n`. The first `had` open reads include it themselves.
+    void note_present(u32 n, usize had) {
+        auto it = read_deps.find(n);
+        if (it == read_deps.end() || had >= open_reads.size()) return;
+        for (const Dep& d : it->second) {
+            if (d.value == "\x07" || d.sym == builtin_syms[BCounter] || value_holds(d, n)) continue;
+            usize k = open_reads.size();
+            u32 from = d.sym < def_read.size() ? def_read[d.sym] & ~text_bit : 0;
+            auto defines = [&](const OpenRead& r) {
+                if (r.defined.contains(d.sym)) return true;
+                u32 a = from;
+                while (a && a != r.n) a = read_parent[a];
+                return a != 0;
+            };
+            while (k > had && !defines(open_reads[k - 1])) --k;
+            for (; k > had; --k) note_needs(open_reads[k - 1], n);
         }
     }
     void note_tests(usize j, bool def_only, bool ifndef = false) {
@@ -4358,14 +4386,17 @@ struct Preprocessor {
         const Macro* m = macros.find(sym);
         return m ? m->serial : 0;
     }
+    bool value_holds(const Dep& d, u32 n) const {
+        String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
+        StringView want = StringView(d.value).substr(d.value.starts_with('\x06'));
+        if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
+        return v == want || (want == "\x02" && v != "\x01");
+    }
     bool deps_hold(const Vec<Dep>& deps, u32 n) const {
         return std::ranges::all_of(deps, [&](const Dep& d) {
             bool cond = d.value.starts_with('\x06'), has = d.via && unit_read_of.contains(read_file[d.via]);
-            if (cond ? !has : has && !branch_guarded(read_file[d.via])) return true;
-            String v = d.sym == builtin_syms[BCounter] ? std::to_string(next_counter) : value_of(d.sym);
-            StringView want = StringView(d.value).substr(cond);
-            if (want == "\x03") return v == "\x01" || v == first_value(n, d.sym);
-            return v == want || (want == "\x02" && v != "\x01");
+            if (d.value == "\x07") return has;
+            return (cond ? !has : has && !branch_guarded(read_file[d.via])) || value_holds(d, n);
         });
     }
     bool has_pragma_once(u32 file) {
@@ -4551,7 +4582,8 @@ struct Preprocessor {
                 return true;
             }
         if (program_files->id[cur_file] == id) return true;
-        for (OpenRead& r : open_reads) r.included.insert(id);
+        usize before = 0;
+        for (OpenRead& r : open_reads) before += !r.included.insert(id).second;
         ReadGuard& rg = read_guard_of(file);
         u32 g = rg.plain ? rg.sym : 0, bg = rg.plain ? 0 : rg.sym;
         bool po = has_pragma_once(file);
@@ -4573,6 +4605,7 @@ struct Preprocessor {
         u32 guard = g ? g : po ? ~0u : bg ? bg : ~0u;
         u8 had = once[id];
         if (n) {
+            if (skip) note_present(n, before);
             reuse(n, guard);
             share_read(n);
         }
