@@ -1722,6 +1722,7 @@ void Parser::end_translation_unit() {
     }
     tu_enums_.clear();
     tu_unit_defs_built_ = false;
+    if (group_end) group_ends_.resize(tu_count_ + 1, u32(tu_count_));
     ++tu_count_;
     tu_start_ = pos_;
     tu_starts_.push_back(pos_);

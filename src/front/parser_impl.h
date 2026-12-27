@@ -1037,7 +1037,8 @@ class Parser {
     // The names that ended with an earlier file: its templates still find them when a later file instantiates them.
     UnorderedMap<u64, Vec<Entry>> ended_names_;   // (by unit << 32 | name)
     Vec<usize> tu_starts_;
-    const Vec<Entry>* ended_entries(u32 sym) const;
+    Vec<u32> group_ends_;   // by unit: the last one of its group, with which the names of the group's headers ended
+    const Vec<Entry>* ended_entries(u32 sym, bool group = false) const;
     const Entry* ended_name(u32 sym, i64 ns = -1) const;
     UnorderedMap<u32, TemplateDef*> tu_prev_templates_;
     bool names_own_params(const TemplateDef* m, usize lt, usize end) const;

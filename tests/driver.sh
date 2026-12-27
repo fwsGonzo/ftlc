@@ -74,5 +74,10 @@ printf '#define NDEBUG 0\n#include "lev.h"\nextern "C" int tp(int);\nint main() 
 printf '#include <string>\n#include <unordered_map>\nusing M = std::unordered_map<std::string, int>;\ntemplate <int W> int build(int x) {\n    extern int helper(const std::unordered_map<std::string, int>& m, int);\n    return helper({{"a", x}}, W);\n}\nextern "C" int pick(int);\nint helper(const M& m, int n) { return m.at("a") + n; }\nint main() { return build<3>(2) + pick(1) - 7; }\n' > blk.cpp
 printf 'static const int K[2] = {1, 2};\nstatic const int V = 0;\nint pick(int i) { return K[i] + V; }\n' > pick.c
 "$cc" -w blk.cpp pick.c -o blk 2> log && ./blk; check block-extern-type $? 0
+printf '#pragma once\n#include <string>\nnamespace n {\nusing Name = std::string;\ntemplate <class M> struct Sink {\n    Name s;\n    virtual ~Sink() {}\n    const Name& name() const;\n    virtual void set(const Name& n);\n};\n}\n' > sink.h
+printf '#pragma once\n#include "sink.h"\nnamespace n {\ntemplate <class M> const Name& Sink<M>::name() const { return s; }\ntemplate <class M> void Sink<M>::set(const Name& n) { s = n; }\n}\n' > sinkdef.h
+printf '#include "sinkdef.h"\ntemplate struct n::Sink<int>;\n' > sink1.cpp
+printf '#include "sink.h"\n#include <memory>\nextern "C" int tp(int);\nint main() { auto s = std::make_shared<n::Sink<int>>(); s->set("abc"); return s->name().size() + tp(1) - 6; }\n' > sink2.cpp
+"$cc" -w sink1.cpp tp.c sink2.cpp -o sink 2> log && ./sink; check mixed-late-instance $? 0
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

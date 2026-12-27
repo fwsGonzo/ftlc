@@ -11654,9 +11654,10 @@ bool Parser::declared_late(u32 sym, const Entry* e, bool probe) {
     }
     for (const Entry& o : table_[sym])
         if (o.depth == 0 && (o.rt || (o.seq <= at && (o.ns == e->ns || ns_rank(o.ns) >= 0)))) return false;
-    if (const Vec<Entry>* own = ended_entries(sym))
-        for (const Entry& o : *own)   // (its own file declared it before)
-            if (o.seq <= at && (o.ns == e->ns || ns_rank(o.ns) >= 0)) return false;
+    for (bool group : {false, true})
+        if (const Vec<Entry>* own = ended_entries(sym, group))
+            for (const Entry& o : *own)   // (its own file declared it before)
+                if (o.seq <= at && (o.ns == e->ns || ns_rank(o.ns) >= 0)) return false;
     return !pending(sym) && !runtime_.contains(interner().name(sym));
 }
 

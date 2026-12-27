@@ -1104,19 +1104,28 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
 }
 
 // The entries for sym that ended with the unit this token stands in.
-const Vec<Entry>* Parser::ended_entries(u32 sym) const {
+const Vec<Entry>* Parser::ended_entries(u32 sym, bool group) const {
     if (ended_names_.empty() || pos_ >= tu_start_ || in_runtime() || !cxx()) return nullptr;
     u64 unit = u64(std::ranges::upper_bound(tu_starts_, pos_) - tu_starts_.begin());
+    if (group) {
+        if (unit >= group_ends_.size() || group_ends_[unit] == unit) return nullptr;
+        unit = group_ends_[unit];
+    }
     auto it = ended_names_.find(unit << 32 | sym);
     return it == ended_names_.end() ? nullptr : &it->second;
 }
 
 const Entry* Parser::ended_name(u32 sym, i64 ns) const {
-    const Vec<Entry>* own = ended_entries(sym);
-    if (!own) return nullptr;
-    if (ns < 0) return lookup_ns(*own, sym, nullptr);
-    for (usize i = own->size(); i-- > 0;)
-        if ((*own)[i].ns == u32(ns) && !type_lookup_hides((*own)[i])) return &(*own)[i];
+    for (bool group : {false, true}) {
+        const Vec<Entry>* own = ended_entries(sym, group);
+        if (!own) continue;
+        if (ns < 0) {
+            if (const Entry* e = lookup_ns(*own, sym, nullptr)) return e;
+            continue;
+        }
+        for (usize i = own->size(); i-- > 0;)
+            if ((*own)[i].ns == u32(ns) && !type_lookup_hides((*own)[i])) return &(*own)[i];
+    }
     return nullptr;
 }
 
