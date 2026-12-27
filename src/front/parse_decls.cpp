@@ -1975,7 +1975,7 @@ Type* Parser::enum_spec(StructDef* owner) {
             if (prev != tu_prev_enums_.end() && (!prior || prior == prev->second.t)) {
                 bool done = enum_scope(prev->second.t);
                 if (!is(Tok::LBrace) || !done) prior = prev->second.t;
-                else if (tu_first_difference(prev->second.pos, enum_at) == SIZE_MAX)
+                else if (tu_first_difference(prev->second.pos, enum_at) == SIZE_MAX || in_group_header(name_at))
                     prior = prev->second.t, same_as_prev = true;
                 else prior = nullptr;
             }
@@ -2032,8 +2032,25 @@ Type* Parser::enum_spec(StructDef* owner) {
     }
     if (name && !owner && enum_ty->is_enum) declared_again(name, EntryKind::Type, cur_ns_, enum_at + 1);
     if (same_as_prev) {
-        skip_class_body();
-        if (!scoped)
+        const EnumDef* d = enum_def(enum_ty);
+        // (A macro can give a header's enumerators other values in this file: it is one type, and the file has its own.)
+        bool other_values = !scoped && d && d->at.first != SIZE_MAX && tu_first_difference(d->at.first, enum_at) != SIZE_MAX;
+        if (!other_values) skip_class_body();
+        else {
+            expect(Tok::LBrace);
+            for (i64 v = 0; !accept(Tok::RBrace); v = i64(u64(v) + 1)) {
+                const Token& id = expect(Tok::Ident);
+                if (accept(Tok::Assign)) v = const_int(conditional());
+                declare(id.sym, EntryKind::EnumConst, enum_ty, v, id.loc());
+                for (Entry& e : table_[id.sym])
+                    if (e.kind == EntryKind::EnumConst && e.p == enum_ty) e.exact = e.unit != 0;
+                if (!accept(Tok::Comma)) {
+                    expect(Tok::RBrace);
+                    break;
+                }
+            }
+        }
+        if (!scoped && !other_values)
             for (auto& [sym, v] : enums_[enum_ty].scope) declare(sym, EntryKind::EnumConst, enum_ty, v, name_at);
         if (name && typedef_named(name) != enum_ty) declare(name, EntryKind::Type, enum_ty, 0, name_at);
         return cur_ns_ = sv_ns, enum_ty;

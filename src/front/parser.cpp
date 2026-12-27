@@ -1506,6 +1506,12 @@ bool Parser::unplaced_inst() const {
 }
 // Whether only other units declare e. Lookup prefers any other entry, but still takes e when there is none.
 bool Parser::entry_unseen(const Entry& e) const {
+    if (e.exact) [[unlikely]] {
+        if (matching_decl_ || unplaced_inst() || in_runtime()) return false;
+        usize unit = pos_ < tu_start_ ? unit_of(pos_) - 1 : tu_count_;
+        return e.unit != unit + 1 && unit < parse_setup.exact_reads->size()
+            && (!e.read || !reads_have((*parse_setup.exact_reads)[unit], e.read));
+    }
     if (!e.unit || e.unit == tu_count_ + 1 || matching_decl_ || pos_ < tu_start_ || unplaced_inst() || in_runtime()
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;

@@ -355,6 +355,7 @@ struct Entry {
     bool rt = false;
     bool member = false;
     bool in_std = false;
+    bool exact = false;   // (an enumerator with other values in other files)
     u32 depth;
     void* p;
     i64 value;

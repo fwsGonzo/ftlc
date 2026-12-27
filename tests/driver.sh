@@ -67,5 +67,9 @@ printf '#pragma once\nstruct Arena { int a = 1; int get() const NOTHROW { return
 printf '#define NOTHROW\n#include "cls.h"\nint first() { return Arena{}.get(); }\n' > cls1.cpp
 printf '#define NOTHROW noexcept\n#include "cls.h"\nint first();\nextern "C" int tp(int);\nint main() { return first() + Arena{}.get() + tp(1) - 5; }\n' > cls2.cpp
 "$cc" -w cls1.cpp cls2.cpp tp.c -o cls 2> log && ./cls; check mixed-class $? 0
+printf '#pragma once\nenum Level { Error = 1, Fatal, DFatal = NDEBUG ? Error : Fatal };\nint take(Level l);\n' > lev.h
+printf '#define NDEBUG 1\n#include "lev.h"\nint take(Level l) { return l * 10 + DFatal; }\n' > lev1.cpp
+printf '#define NDEBUG 0\n#include "lev.h"\nextern "C" int tp(int);\nint main() { return take(DFatal) + tp(1) - 24; }\n' > lev2.cpp
+"$cc" -w lev1.cpp lev2.cpp tp.c -o lev 2> log && ./lev; check mixed-enumerators $? 0
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

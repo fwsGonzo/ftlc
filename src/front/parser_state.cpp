@@ -998,6 +998,9 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
     // (A using-declaration of a header's static constant: each unit has its own.)
     no_conflict |= bringing_ && kind == EntryKind::Var && depth() == 0 && !stack.empty()
         && stack.back().kind == EntryKind::Var && stack.back().unit && stack.back().unit != tu_count_ + 1;
+    // (An enumerator that a macro gives another value in this unit.)
+    no_conflict |= cxx() && kind == EntryKind::EnumConst && depth() == 0 && !stack.empty()
+        && stack.back().kind == kind && stack.back().p == p && stack.back().unit && stack.back().unit != tu_count_ + 1;
     // (A typedef that only other units' headers declare otherwise.)
     no_conflict |= cxx() && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !stack.empty()
         && stack.back().kind == EntryKind::Type && stack.back().unit && entry_unseen(stack.back())
