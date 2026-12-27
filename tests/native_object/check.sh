@@ -18,7 +18,7 @@ for sdk in SDL3 vulkan vk_video; do
 done
 cc -O2 -shared -fPIC -pthread foreign.c -o "$out/libforeign.so"
 printf 'C++ cleanup\nC cleanup\n' > "$out/expected.log"
-build() { "$compiler" --native-object -isystem "$out/include" -I"$out" "$level" "$1.cpp" -o "$out/$1.o"; }
+build() { "$compiler" --native-object "${@:2}" -isystem "$out/include" -I"$out" "$level" "$1.cpp" -o "$out/$1.o"; }
 vulkan=() skipped=()
 if has vulkan/vulkan.h; then vulkan=(-lvulkan); else skipped+=(vulkan); fi
 if has SDL3/SDL.h && command -v glslc > /dev/null; then
@@ -29,7 +29,7 @@ else
 fi
 
 for level in -O0 -O3; do
-    build pointers
+    build pointers -Wl,--export=named_twice
     for o in -O0 -O2; do
         cc $o -c pointers.c -o "$out/pointers_c.o"
         cc -no-pie -pthread "$out/pointers.o" "$out/pointers_c.o" -o "$out/pointers"

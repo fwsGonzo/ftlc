@@ -35,6 +35,7 @@ cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
   does not allow that (`vm.mmap_min_addr` above 65536), it says so when it starts, and libraries cannot call it.
 - A library that looks a function up by name finds one with `__attribute__((export_name("name")))` when the program is
   linked with `-Wl,--export-dynamic-symbol=name`.
+- `-Wl,--export=NAME` lets the libraries call the program's `extern "C"` function `NAME` by its name.
 - Threads and `dlopen` are the system's. The option does not go with `-fdlopen`, `-c`, `-S` or `-E`.
 
 ## Shared libraries (`-fdlopen`, experimental)

@@ -75,3 +75,4 @@ int shared_count = 3;
 const char* const shared_names[] = {"zero", "one"};
 const Vec3 shared_corner = {1, 2, 3};
 void count_shared(void) { ++shared_count; }
+int call_named(int v) { return named_twice(v); }

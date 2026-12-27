@@ -890,6 +890,7 @@ Options parse_args(int argc, char** argv) {
     bool verbose = false;
     bool level_given = false;
     bool ssp_given = false;
+    String wl_export;
     i64 cxx_year = 0;
     int char8 = -1;
     for (int i = 1; i < argc; ++i) {
@@ -1024,7 +1025,11 @@ Options parse_args(int argc, char** argv) {
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
             } else if (a.contains(",--export=")) {
-                option_error("'%s' is a WebAssembly option: this ftlc does not write WebAssembly", a.c_str());
+                for (usize at = 4, e; at < a.size(); at = e + 1) {
+                    e = min(a.find(',', at), a.size());
+                    if (a.compare(at, 9, "--export=") == 0) o.exports.push_back(a.substr(at + 9, e - at - 9));
+                }
+                wl_export = a;
             } else if (a.contains(",stack-size=")) {
                 option_error("FTLC does not support '%s': the main thread's stack size comes from the "
                              "system (ulimit -s)", a.c_str());
@@ -1330,6 +1335,9 @@ Options parse_args(int argc, char** argv) {
     }
     if (o.native_object && (o.compile_only || o.assembly || o.preprocess || !o.output_set))
         option_error("--native-object requires -o app.o and a whole program");
+    if (Ftl::target_os_unix && !o.native_object && !wl_export.empty())
+        option_error("'%s' is an option for WebAssembly%s", wl_export.c_str(),
+                     Ftl::target_is_x64 && Ftl::target_os_linux ? " and --native-object" : ": this ftlc does not write WebAssembly");
     if (o.native_object && o.link.dlopen)
         option_error("--native-object cannot be combined with -fdlopen (dlopen is the system's there)");
     for (usize k = 0; k < o.inputs.size(); ++k) {
@@ -3361,10 +3369,12 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         diag_summary();
         return 0;
     }
-    if constexpr (Ftl::target_has_host_names)
+    if (Ftl::target_has_host_names || opt.native_object)
         for (const String& name : opt.exports) {
             auto it = find_if(prog.funcs, [&](const Func* f) {
-                return f->body && !(f->attrs & Ftl::FnAttr::Internal) && interner().name(f->name) == name;
+                if (!f->body || (f->attrs & Ftl::FnAttr::Internal)) return false;
+                StringView n = interner().name(f->name);
+                return n == name || (f->extern_c && n.ends_with("::" + name));
             });
             if (it == prog.funcs.end()) fatal("-Wl,--export={}: no function '{}' is defined", name, name);
             prog.host_names[*it][2] = interner().intern(name) + 1;

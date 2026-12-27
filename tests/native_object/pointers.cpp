@@ -64,6 +64,8 @@ static int unwinding(int& caught, int& total) {
     }
 }
 
+namespace exported { extern "C" int named_twice(int v) { return v * 2; } }
+
 int main() {
     Api api{};
     api.load = [](void* cpu, uint64_t at) -> uint8_t { return static_cast<Cpu*>(cpu)->memory.at(at); };
@@ -126,6 +128,7 @@ int main() {
     shared_count = 7;
     count_shared();
     CHECK(*counts[1] == 8 && !std::strcmp(shared_names[0], "zero") && !std::strcmp(*second, "one"));
+    CHECK(call_named(21) == 42);
     CHECK(shared_corner.x == 1 && shared_corner.z == 3 && add(shared_corner, shared_corner).y == 4);
 
     int caught = 0, total = 0;
