@@ -3080,6 +3080,8 @@ class Parser {
     }
     bool same_word(usize a, usize b) const;
     bool same_file_name(const Token& x, const Token& y) const;
+    bool same_but_bodies(usize a, usize b) const;
+    usize class_first_difference(usize a, usize b, u32 name, SrcLoc loc);
     bool is_final_at(usize k) const { return toks_[k].kind == Tok::Ident && toks_[k].sym == S_final; }
     bool same_template_head(usize a, usize b) const;
     struct TuEnum {

@@ -1561,7 +1561,7 @@ Type* Parser::struct_spec() {
     if (cxx() && slot && !anon && depth() == 0 && class_body_depth_ == 0 && !nested_outer_ && defines
         && slot->is_struct() && slot->sd->complete && slot->sd->def_pos >= user_start_ && slot->sd->def_unit != tu_count_
         && (!in_tu_main(loc) || in_group_header(loc)))
-        if (usize k = tu_first_difference(slot->sd->def_pos, pos_); k != SIZE_MAX) {
+        if (usize k = class_first_difference(slot->sd->def_pos, pos_, name, loc); k != SIZE_MAX) {
             odr_differs(slot->sd->def_pos, k, name, loc);
             replaced_class_ = slot;   // (each unit has its own: the header reads differently there)
             slot = nullptr;
@@ -6816,6 +6816,51 @@ usize Parser::tu_first_difference(usize a, usize b, bool to_semi) const {
     }
 }
 
+// Whether two bodies of a class, which differ, do so in member functions' bodies only.
+bool Parser::same_but_bodies(usize a, usize b) const {
+    auto body_at = [&](usize k) {
+        const Token& p = toks_[k - 1];
+        if (p.kind == Tok::Ident) return p.sym == S_override || p.sym == S_final;
+        if (p.kind == Tok::KwConst || p.kind == Tok::KwNoexcept || p.kind == Tok::RBrace) return true;   // (: a{1} {)
+        if (p.kind != Tok::RParen) {
+            if ((p.kind == Tok::Amp || p.kind == Tok::AmpAmp) && toks_[k - 2].kind == Tok::RParen) return true;
+            for (usize j = k - 1; toks_[j].kind != Tok::Semi && toks_[j].kind != Tok::LBrace && toks_[j].kind != Tok::RBrace; --j)
+                if (toks_[j].kind == Tok::Arrow) return true;
+            return false;
+        }
+        usize j = k - 1;
+        for (usize d = 0; j > 0; --j)
+            if (toks_[j].kind == Tok::RParen) ++d;
+            else if (toks_[j].kind == Tok::LParen && --d == 0) break;
+        return j > 0 && !(toks_[j - 1].kind == Tok::Ident && (toks_[j - 1].sym == sym_ftl_alignas_ || toks_[j - 1].sym == S_decltype));
+    };
+    usize depth = 0, at_a = 0, at_b = 0, in_body = 0;   // the outermost function body around a and b
+    for (;; ++a, ++b) {
+        if (!same_word(a, b)) {
+            if (!in_body) return false;
+            a = closer(at_a), b = closer(at_b), depth = in_body, in_body = 0;
+            if (toks_[a].kind != Tok::RBrace || toks_[b].kind != Tok::RBrace) return false;
+        }
+        Tok k = toks_[a].kind;
+        if (k == Tok::Eof) return true;
+        if (k == Tok::LBrace) {
+            if (++depth > 1 && !in_body && body_at(a) && body_at(b)) in_body = depth, at_a = a, at_b = b;
+        } else if (k == Tok::RBrace && depth) {
+            if (depth == in_body) in_body = 0;
+            if (--depth == 0) return true;
+        }
+    }
+}
+
+// Where two bodies of a class first differ. A linker takes one of the functions that two files have from a header, and
+// so do we when a macro expands differently in them: it is one class.
+usize Parser::class_first_difference(usize a, usize b, u32 name, SrcLoc loc) {
+    usize k = tu_first_difference(a, b);
+    if (k == SIZE_MAX || !cxx() || !same_but_bodies(a, b)) return k;
+    odr_differs(a, k, name, loc);
+    return SIZE_MAX;
+}
+
 Type* Parser::tu_same_class(u32 key, u32 name, SrcLoc loc) {
     auto it = tu_prev_tags_.find(key);
     if (it == tu_prev_tags_.end()) return nullptr;
@@ -6894,7 +6939,7 @@ void Parser::skip_class_body() {
 bool Parser::class_redefined(Type* st, SrcLoc loc) {
     StructDef* sd = st->sd;
     if (sd->def_pos == pos_) return false;
-    if ((sd->def_unit == tu_count_ && (cxx() || c_before_c23)) || tu_first_difference(sd->def_pos, pos_) != SIZE_MAX) {
+    if ((sd->def_unit == tu_count_ && (cxx() || c_before_c23)) || (tu_first_difference(sd->def_pos, pos_) != SIZE_MAX && !(cxx() && same_but_bodies(sd->def_pos, pos_)))) {
         usize at = sd->def_pos;
         for (usize k = at; k-- > 0 && k + 16 > sd->def_pos;)
             if (toks_[k].kind == Tok::Ident && toks_[k].sym == sd->name) {
