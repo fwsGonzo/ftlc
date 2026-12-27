@@ -1285,7 +1285,7 @@ template <class E> struct underlying_type : __ftl_underlying<E> {};
 template <class E> using underlying_type_t = __underlying_type(E);
 template <class E> constexpr auto to_underlying(E e) { return static_cast<__underlying_type(E)>(e); }
 //@section type_traits functional
-template <class T> struct reference_wrapper;
+template <class T> class reference_wrapper;
 template <class T> struct unwrap_reference { using type = T; };
 template <class T> struct unwrap_reference<reference_wrapper<T>> { using type = T&; };
 template <class T> using unwrap_reference_t = typename unwrap_reference<T>::type;

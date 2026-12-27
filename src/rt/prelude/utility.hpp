@@ -445,7 +445,7 @@ template <class T, class U> constexpr T& get(pair<U, T>& p) noexcept { return st
 template <class T, class U> constexpr const T& get(const pair<U, T>& p) noexcept { return std::get<T>(p); }
 template <class T, class U> constexpr T&& get(pair<U, T>&& p) noexcept { return std::get<T>(static_cast<pair<U, T>&&>(p)); }
 template <class T, class U> constexpr const T&& get(const pair<U, T>&& p) noexcept { return std::get<T>(static_cast<const pair<U, T>&&>(p)); }
-template <class T> struct reference_wrapper;
+template <class T> class reference_wrapper;
 template <class T> struct __ftl_mkp { typedef T type; };
 template <class T> struct __ftl_mkp<reference_wrapper<T>> { typedef T& type; };
 template <class A, class B, class P = pair<typename __ftl_mkp<decay_t<A>>::type, typename __ftl_mkp<decay_t<B>>::type>>
