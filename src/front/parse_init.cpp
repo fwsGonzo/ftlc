@@ -220,7 +220,12 @@ Expr* Parser::initializer() {
 
 Expr* Parser::designated_element() {
     bool field = is(Tok::Dot) && peek(1).kind == Tok::Ident;
-    bool idx = !cxx() && is(Tok::LBrack);
+    bool idx = is(Tok::LBrack);
+    if (idx && cxx()) {   // or a lambda, which has none of these after its captures ([[ starts an attribute)
+        usize e = closer(pos_) + 1;
+        Tok after = e < toks_.size() ? toks_[e].kind : Tok::Eof;
+        idx = after == Tok::Assign || after == Tok::Dot || (after == Tok::LBrack && toks_[e + 1].kind != Tok::LBrack);
+    }
     bool gnu = is(Tok::Ident) && peek(1).kind == Tok::Colon;
     if (!field && !idx && !gnu) return initializer();
     SrcLoc loc = peek().loc();
