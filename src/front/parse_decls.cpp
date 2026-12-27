@@ -6216,6 +6216,8 @@ void Parser::top_level() {
             inl = accept(Tok::KwInline);
         }
         expect(Tok::LBrace);
+        if (in_user_std && !in_user_std_ && !cur_ns_ && !in_runtime() && (user_stds_.empty() || user_stds_.back().second <= pos_))
+            user_stds_.push_back({pos_, closer(pos_ - 1)}), forget_all_lookups();
         in_user_std_ = in_user_std_ || in_user_std;
         while (!accept(Tok::RBrace)) {
             if (is(Tok::Eof)) fatal(peek().loc(), "unterminated namespace");

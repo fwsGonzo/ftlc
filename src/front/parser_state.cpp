@@ -702,6 +702,7 @@ const Entry* Parser::lookup_ns(const Vec<Entry>& st, u32 sym, bool* local, const
     const Entry* best = nullptr;
     int best_rank = 1 << 30;
     bool left_out = false, left_hidden = false, take_unseen = st.size() < 2, take_hidden = take_unseen;
+    bool std_first = !in_runtime() && at_user_std();
 again:
     for (usize i = st.size(); i-- > 0;) {
         const Entry& x = st[i];
@@ -729,6 +730,7 @@ again:
         }
         int r = x.rt && !ns_effective(x.ns) ? lib_rank(sym) : ns_rank(x.ns);
         if (!x.rt && in_runtime() && r >= 0) r += 1 << 20;
+        if (std_first && !x.ns && !std_entry_over(x)) [[unlikely]] r += 1 << 20;
         bool over_member = best && best->member && !x.member && !x.rt;
         bool nearer = best && r == best_rank && x.ns != best->ns && x.member == best->member && encloses(x.ns, cur_ns_)
             && encloses(best->ns, x.ns);
@@ -751,6 +753,14 @@ again:
         && !best->rt && (nss_[best->value].declared_at > pos_ || (view_filter_ && ns_view_hides(u64(best->value)))))
         if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
     return best;
+}
+
+// Whether a name of std hides the program's global ones, for code in the program's own `namespace std`.
+bool Parser::std_entry_over(const Entry& x) const {
+    if (x.depth || x.ns || !x.rt) return x.in_std;
+    if (x.kind == EntryKind::Template) return true;
+    const Type* t = x.kind == EntryKind::Type ? static_cast<const Type*>(x.p) : nullptr;
+    return t && t->is_struct() && t->sd && (t->sd->tmpl || t->sd->def_pos < c_lib_begin_ || t->sd->def_pos >= c_lib_end_);
 }
 
 int Parser::lib_rank(u32 sym) const {
@@ -1310,7 +1320,7 @@ const Entry* Parser::lookup_ns_memo(const Vec<Entry>& st, u32 sym) const {
     if (visible_usings && user_using_pos_.back() > pos_ && !using_visible(user_using_pos_.back()))
         visible_usings = u32(std::ranges::upper_bound(user_using_pos_, pos_) - user_using_pos_.begin());
     bool rt = in_runtime();
-    u32 flags = 1u | (type_lookup_ ? 2u : 0u) | (rt ? 4u : 0u);
+    u32 flags = 1u | (type_lookup_ ? 2u : 0u) | (rt ? 4u : 0u) | (at_user_std() ? 8u : 0u);
     if (sym >= lk_memo_.size()) lk_memo_.resize(max<usize>(sym + 64, lk_memo_.size() * 2));
     LkMemo& m = lk_memo_[sym];
     if (m.ns == cur_ns_ && (m.floor == floor_ || m.floor == UINT32_MAX) && m.flags == flags && m.epoch == lk_epoch_
@@ -1340,6 +1350,9 @@ const Entry* Parser::lookup_global_entry(const Vec<Entry>& st) const {
             for (usize j = i; j-- > 0;)
                 if (st[j].depth == 0 && st[j].rt) return &st[j];
         }
+        if (st[i].depth == 0 && !st[i].rt && !st[i].in_std && i && at_user_std()) [[unlikely]]
+            for (usize j = i; j-- > 0;)
+                if (st[j].depth == 0 && std_entry_over(st[j])) return &st[j];
         return &st[i];
     }
     return unseen;

@@ -1601,6 +1601,13 @@ class Parser {
     Vec<Func*> dispatch_order_;
     UnorderedMap<Func*, u32> dispatch_version_;
     bool in_user_std_ = false;
+    Vec<Pair<usize, usize>> user_stds_;   // the bodies of the program's own `namespace std`
+    bool at_user_std() const { return !user_stds_.empty() && in_user_std_body(pos_); }
+    bool in_user_std_body(usize at) const {
+        auto it = std::ranges::upper_bound(user_stds_, at, {}, &Pair<usize, usize>::first);
+        return it != user_stds_.begin() && at < (--it)->second;
+    }
+    bool std_entry_over(const Entry& x) const;
     bool force_global_ = false;
     bool qualified_call_ = false;
     u8 conv_ref_ = 0;
