@@ -3119,12 +3119,12 @@ Type* Parser::array_suffix_slow(Type* base) {
         if (ice_ub_ && !cxx() && !fn_) fatal(d->loc, "expression is not an integer constant");
         expect(Tok::RBrack);
     }
-    decl_cv_ = sv_dcv;
     for (usize i = dims.size(); i-- > 0;) {
         complete_lazy(base);
         base = declared_array(base, dims[i]);
         if (vdims[i]) base->vla = vdims[i];
     }
+    decl_cv_ = sv_dcv;   // (completing the element's class reads other declarators)
     return base;
 }
 
