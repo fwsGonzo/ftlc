@@ -786,6 +786,15 @@ struct Module {
     };
     Vec<NamedSym> named_syms;
     Vec<String> strings;
+    Vec<u64> string_ranks;   // where each belongs among the others, if that is not where it is
+    Vec<u32> string_order(const Vec<u8>& live) const {
+        Vec<u32> order;
+        for (usize i = 0; i < strings.size(); ++i)
+            if (live[i]) order.push_back(u32(i));
+        auto rank = [&](u32 i) { return i < string_ranks.size() ? string_ranks[i] : u64{1} << 32 | i; };
+        if (!string_ranks.empty()) std::ranges::stable_sort(order, {}, rank);
+        return order;
+    }
     Vec<u8> written_globals;
     Vec<u8> address_taken_globals;
     FunctionSizes function_sizes;

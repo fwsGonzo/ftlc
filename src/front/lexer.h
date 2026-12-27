@@ -348,6 +348,8 @@ struct LexOptions {
     const Vec<LineMapEntry>* line_map = nullptr;
     struct ProgramFiles* files = nullptr;
     StringView defer_macros;
+    usize kept_units = 0;   // those before this one are kept for the next link, and were read at kept_time
+    i64 kept_time = 0;
 };
 extern LexOptions lex_options;
 enum : u8 { ContractIgnore = 1, ContractObserve, ContractEnforce, ContractQuickEnforce };

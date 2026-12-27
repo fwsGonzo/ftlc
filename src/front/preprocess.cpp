@@ -3542,7 +3542,8 @@ struct Preprocessor {
                     now = static_cast<std::time_t>(v);
                 } else {
                     Track::uncacheable("__DATE__ / __TIME__");
-                    now = std::time(nullptr);
+                    bool kept = program_files && unit_at < lex_options.kept_units;
+                    now = kept ? static_cast<std::time_t>(lex_options.kept_time) : std::time(nullptr);
                 }
                 char buf[32];
                 std::strftime(buf, sizeof buf, t.sym == builtin_syms[BDate] ? "%b %e %Y" : "%H:%M:%S",

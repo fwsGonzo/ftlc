@@ -2014,9 +2014,9 @@ bool load_library_image(
     LexResult& lx, LibraryLoad& load, bool trusted
 ) {
     if (!data || size < 16 || std::memcmp(data, magic, 8) != 0) return false;
-    // Only the same embedded image can reuse the worker's existing symbol IDs.
+    // Only the same embedded image can reuse the existing symbol IDs of a worker, or of an earlier link.
     static const void* installed = nullptr;
-    if (interner().size() && !(repl_worker && trusted && data == installed)) return false;
+    if (interner().size() && !((repl_worker || relinking) && trusted && data == installed)) return false;
     Reader r{static_cast<const u8*>(data) + 8, static_cast<const u8*>(data) + size};
     if (r.read_u64() != source_hash()) return false;
     u32 first_ident = r.read_u32();
@@ -2145,7 +2145,7 @@ bool load_library_image(
     auto chars = [](const u8* p) { return reinterpret_cast<const char*>(p); };
     if (!interner().size()) {
         interner().set_base(blob, chars(starts), chars(slots), nsym, nslots);
-        if (repl_worker && trusted) installed = data;
+        if (trusted) installed = data;
     }
     set_first_non_keyword_sym(first_ident);
     support_at = sup_at, support_end = r.end, support_nsym = nsym;
@@ -2416,6 +2416,10 @@ struct Filter {
         return any;
     }
     void load_to_fixpoint() {
+        // The next link can name other functions, and has to find the same library before its files.
+        if (lex_options.kept_units)
+            for (u32 s = 0; s < f.nsym; ++s)
+                if (f.head[s]) want(s);
         load_marked_records();
         for (bool more = true; more;) {
             more = false;

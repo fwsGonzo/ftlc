@@ -315,8 +315,7 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     }
     Vec<u64> str_addr(m.strings.size(), 0), glob_addr(m.globals.size(), 0);
     UnorderedMap<StringView, u64> pooled;
-    for (usize i = 0; i < m.strings.size(); ++i) {
-        if (!str_live[i]) continue;
+    for (u32 i : m.string_order(str_live)) {
         auto [it, fresh] = pooled.emplace(StringView(m.strings[i]), ro_addr + ro.size());
         str_addr[i] = it->second;
         if (!fresh) continue;

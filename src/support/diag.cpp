@@ -646,6 +646,7 @@ void diag_summary() {
     d.printed = 0;
 }
 
+void diag_find_color() { diag_state().color = -1, static_cast<void>(diag_color()); }
 void reset_cell_diagnostics() { diag_state() = default_diag_state(); }
 
 void diag_finish() {

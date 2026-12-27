@@ -30,8 +30,7 @@ static void write_native_object(const char* path, const LinkImage& img, const IR
     Vec<u8> bytes[Bss];
     Vec<Elf64_Rela> rel[Bss];
     for (u16 k = Rodata; k <= Bss; ++k) sh[k].sh_addralign = 1;
-    for (usize i = 0; i < strings.size(); ++i) {
-        if (!strings[i]) continue;
+    for (u32 i : m.string_order(strings)) {
         const auto& s = m.strings[i];
         auto& ro = bytes[Rodata];
         literals[i] = {Rodata, i64(ro.size())};

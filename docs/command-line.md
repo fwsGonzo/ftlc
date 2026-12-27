@@ -75,6 +75,21 @@ and whether each was vectorized, or why not (`loops`), and whether it may throw,
 standard library's own functions. The program is the same as without `--facts`. The file is written at the link:
 with `-c` there is nothing to write.
 
+### Relinking a large program (Linux)
+
+A link of objects parses the whole program. When parsing takes 0.4 seconds or more, a link that finds changed files
+leaves a process, `ftlc-relink`, that keeps the parsed ones. The next link of the same command in the same directory
+goes on from there, if only files changed that also changed lately.
+
+- The first link only notes what the files say; the second one, after a change, leaves the process.
+- Such links put the files that changed lately last. So objects with static storage can be constructed in another order
+  than after a first link, and the output has other bytes. It has the same bytes as a full link of the same order.
+- A changed header that other files read, other options, or the first use of a library header make it a full link.
+- The process holds as much memory as the parser did: gigabytes for a program of a thousand files. It ends after an hour
+  without a link, or within seconds when less than an eighth of the memory is available or `ftlc` is replaced.
+- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on. With `--cache`, and for programs
+  that use plugins, it is off.
+
 ## Language and target
 
 ```sh

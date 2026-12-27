@@ -14,6 +14,7 @@ struct SrcLoc;
 enum class ColorMode : u8 { Auto, Always, Never };
 void diag_set_color(ColorMode m);
 [[nodiscard]] bool diag_color();
+void diag_find_color();   // again: standard error is another file now
 void diag_set_source(const char* text, usize len);
 void diag_set_error_limit(int n);
 [[nodiscard]] bool diag_source_has(const char* text);

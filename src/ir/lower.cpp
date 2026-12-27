@@ -371,7 +371,7 @@ class Lowerer {
     static Module run(Program& prog, const LowerOptions& opts) {
         LowerShared sh{prog, opts};
         Module& mod = sh.mod;
-        mod.strings = std::move(*prog.strings);
+        mod.strings = std::move(*prog.strings), mod.string_ranks = std::move(prog.string_ranks);
         mod.string_used.assign(mod.strings.size(), false);
         mod.global_uses_ready = true;
         for (usize k = 0; k < prog.globals.size(); ++k) prog.globals[k]->id = i32(k);

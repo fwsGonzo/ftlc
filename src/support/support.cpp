@@ -255,6 +255,13 @@ void run_on_workers(usize extra, const Function<void()>& job) {
     p.done.wait(lock, [&] { return p.running == 0; });
 }
 
+void forget_threads() {
+    new (&pool()) Pool;
+    ChunkPrefetch& c = chunk_prefetch();
+    new (&c.mu) Mutex, new (&c.wanted) std::condition_variable;
+    c.started = false, c.taken = 0;
+}
+
 DeferredTask* TaskQueue::defer(Function<void()> fn) {
     if (!threads_) {
         fn();

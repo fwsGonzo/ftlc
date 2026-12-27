@@ -763,6 +763,7 @@ struct Program {
     };
     Vec<WeakInit> weak_inits;
     Vec<String>* strings = nullptr;
+    Vec<u64> string_ranks;   // in a program that went on from an earlier link's (front/checkpoint.cpp)
     UnorderedMap<const Func*, u32> fn_align;
     UnorderedMap<const Func*, u64> fn_isa;
     UnorderedMap<const Func*, u64> fn_low_isa;

@@ -10,6 +10,13 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__linux__) && !defined(FTLC_SELF)
+#include <poll.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
+#endif
 
 #include "backend/backend.h"
 #include "front/libimage.h"
@@ -521,6 +528,8 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "FTLC_CACHE_DIR\tthe cache's directory (default: ~/.cache/ftlc,\n"
      "\tor under $XDG_CACHE_HOME)\n"
      "FTLC_CACHE_SIZE\tthe cache's largest size (default: 2G)\n"
+     "FTLC_NOCACHE=1\tno cache, and no process that keeps parsed files\n"
+     "\tfor the next link\n"
      "FTLC_JOBS\tthe default thread count (as -j)\n"
      "FTLC_RUN_CACHE_MAX\thow many programs 'ftlc run' keeps (default: 256)\n"
      "FTLC_DIFF_TIMEOUT\tseconds each --diff-opt run may take\n"
@@ -2338,6 +2347,8 @@ void select_members(Vec<Unit>& units) {
     units.resize(w);
 }
 
+UnorderedMap<String, u64> header_hashes;   // of the headers that objects name
+
 void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
     usize first = units.size();
     String foreign;
@@ -2361,10 +2372,9 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
                 "'%s' was compiled for %s: this ftlc links %s objects only", what.c_str(), u.target.c_str(),
                 Ftl::target_name().c_str()
             );
-        static UnorderedMap<String, u64> hashes;
         for (const String& h : u.headers) {
             String file = h.substr(h.find(' ') + 1);
-            auto [it, fresh] = hashes.try_emplace(file, 0);
+            auto [it, fresh] = header_hashes.try_emplace(file, 0);
             if (fresh && !file_exists(file))
                 Ftl::fatal("'%s' was compiled with '%s', which is gone: compile it again", what.c_str(), file.c_str());
             if (fresh) it->second = Ftl::fnv1a(read_file(file.c_str()));
@@ -3013,6 +3023,10 @@ static void jit_exports(Ftl::Program& prog, const Vec<String>& wanted) {
         if (!found.contains(n)) fatal("-Wl,--export={}: no function '{}' is defined", n, n);
 }
 
+StringView uncached_variable();
+int main_on_large_stack(int argc, char** argv);
+#include "driver/relink.cpp"
+
 int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<Unit>* front_units = object && units && units->size() == 1 ? nullptr : units;
     using namespace Ftl;
@@ -3055,6 +3069,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                     if (u.cxx == (c == 1)) by_lang.push_back(std::move(u));
             units->swap(by_lang);
         }
+        Relink::order(*units);
         const Unit* first_c = nullptr;
         for (const Unit& u : *units)
             if (!u.cxx && !first_c) first_c = &u;
@@ -3101,6 +3116,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             plan.next_line += u32(std::ranges::count(m, '\n'));
             deferred = true;
         }
+        Relink::place(plan);
         src = std::move(plan.text);
         plan.text_moved = src;
         user_map = &plan.map;
@@ -3125,7 +3141,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
             const Ftl::ProgramFiles* plan;
             Vec<u8> fresh;
         } of;
-        of.plan = &plan;
+        of.plan = &plan, of.fresh.clear();
         for (const Unit& u : *units) of.fresh.push_back(u.fresh);
         if (std::ranges::contains(of.fresh, 0) && std::ranges::contains(of.fresh, 1))
             diag_set_compiled_lines([](void*, u32 line) {
@@ -3367,7 +3383,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Plugin::whole_program = !object;
     parse_setup.for_object = object;
     parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
+    Relink::before_parse(opt, plan, main_lines);
     Program prog = parse(lx, user_start, cxx);
+    Relink::parsed();
     if (c_cell) live_layout(prog);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
@@ -3748,7 +3766,7 @@ StringView uncached_variable() {
     static constexpr StringView same_output[] = {"FTLC_CACHE=", "FTLC_CACHE_DIR=", "FTLC_CACHE_SIZE=",
         "FTLC_CACHE_VERIFY=", "FTLC_NOCACHE=", "FTLC_JOBS=", "FTLC_MIN_PARALLEL_WORK=",
         "FTLC_VERIFY_IR=", "FTLC_RUN_CACHE_MAX=", "FTLC_DIFF_TIMEOUT=", "FTLC_REQUIRE_LEVEL=",
-        "FTLC_LINK_AGAIN="};
+        "FTLC_LINK_AGAIN=", "FTLC_RELINK="};
     for (char** e = environ; *e; ++e) {
         StringView v(*e);
         if (v.starts_with("FTLC_") && none_of(same_output, [&](StringView a) { return v.starts_with(a); }))
@@ -3840,8 +3858,10 @@ static void catch_crashes(const Vec<const char*>& inputs) {
 
 int main_on_large_stack(int argc, char** argv) {
     using namespace Ftl;
+    Relink::given(argc, argv);
     auto [rsp_argc, rsp_argv] = expand_response_files(argc, argv);
     argc = rsp_argc, argv = rsp_argv;
+    Relink::expanded(argc, argv);
     if (argc >= 2 && std::strcmp(argv[1], "help") == 0) help(argc > 2 ? argv[2] : nullptr);
     if (argc >= 2 && std::strcmp(argv[1], "run") == 0) return Run::main(argc, argv, 2, false);
     if (argc >= 2 && std::strcmp(argv[1], "upgrade") == 0)
@@ -3918,6 +3938,7 @@ int main_on_large_stack(int argc, char** argv) {
         }
         return status;
     }
+    if (int status = cache_cfg.enabled ? -1 : Relink::start(opt); status >= 0) return status;
     return compile_main(opt);
 }
 

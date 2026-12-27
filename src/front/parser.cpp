@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Rysana, Inc.
 
 #include "front/parser_impl.h"
+#include "support/hash.h"
+#include "support/parallel.h"
 
 namespace Ftl {
 
@@ -9,11 +11,16 @@ Program Parser::run() {
     if (has_exc_) init_exceptions();
     install_diag_context();
     more_units_ = tu_main_lines_ != nullptr;
+    return parse_units();
+}
+
+Program Parser::parse_units() {
     while (peek().kind != Tok::Eof) {
         if (tu_main_lines_) {
             if (peek().kind == Tok::Ident && peek().sym == sym_tu_end_) {
                 next();
                 end_translation_unit();
+                if (tu_count_ == parse_checkpoint.unit) [[unlikely]] leave_checkpoint();
                 if (unit_langs_) set_lang(lang_at(pos_));
                 continue;
             }
@@ -1518,6 +1525,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
 }
 
 ParseSetup parse_setup;
+ParseCheckpoint parse_checkpoint;
 int target_vector_bytes = 16;
 u64 target_isa_bits = target_is_x64 ? 1 : 0;
 u64 (*target_attr_isa)(StringView) = nullptr;
@@ -2058,7 +2066,10 @@ void Parser::set_lang(bool cxx) {
     }
 }
 
+#include "front/checkpoint.cpp"
+
 Program parse(LexResult& lx, usize user_start, bool cxx) {
+    if (parse_checkpoint.parser) return resume_parse(lx, user_start, cxx);
     Types::init();
     strip_attributes(lx, user_start, cxx);
     if (lx.plugin_attr_lists) plugin_attributes(lx, user_start);
@@ -2069,7 +2080,11 @@ Program parse(LexResult& lx, usize user_start, bool cxx) {
             Types::enum_display = nullptr;
         }
     } reset;
-    if (skip_teardown && !repl_worker) return (new Parser(lx, user_start, cxx))->run();
+    if (skip_teardown && !repl_worker) {
+        Parser* p = new Parser(lx, user_start, cxx);
+        if (parse_checkpoint.unit) p->mark_checkpoint(kept_program);
+        return p->run();
+    }
     return Parser(lx, user_start, cxx).run();
 }
 

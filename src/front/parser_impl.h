@@ -511,7 +511,10 @@ class Parser {
         }
         // The copies that pack expansions leave go here, and the tokens cannot move: address space, which costs nothing unused.
         token_room_ = (usize{1} << 21) + toks_.size() / 8 + lx.lazy_bytes / 2 + lx.lib_demand_room + coro_room;
-        toks_.reserve(toks_.size() + token_room_ + min<usize>(lx.plugin_attrs.size() * 16384, usize{1} << 22));
+        // (the units after a checkpoint can get longer)
+        usize grow = parse_checkpoint.unit && !parse_checkpoint.parser ? toks_.size() / 64 + (usize{1} << 18) : 0;
+        toks_.reserve(toks_.size() + grow + token_room_ + min<usize>(lx.plugin_attrs.size() * 16384, usize{1} << 22));
+        if (grow) toks_.resize(toks_.size() + grow, Token(toks_.back()));
         prog_end_ = toks_.size();
         if (unit_langs_) {
             lib_cxx_ = cxx;
@@ -535,8 +538,13 @@ class Parser {
     }
 
     Program run();
+    struct Checkpoint;
+    void mark_checkpoint(Checkpoint& c) const;
+    Program resume(Parser& now, const Checkpoint& was, const Checkpoint& is);
 
    private:
+    Program parse_units();
+    void leave_checkpoint();
     LexResult& lx_;
     Vec<Token>& toks_;
     usize user_start_;

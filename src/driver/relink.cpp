@@ -1,0 +1,501 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+// Relinking a large program. Most of a link's time goes to parsing files that did not change since the last one. So a
+// link puts the files that change last, and forks when it has parsed all others: the copy stays, asleep. The next link
+// asks it to go on from there. A fork of the copy does the whole link again, except that it parses only the files at
+// the end, once it has seen that all before them reads as it did (front/checkpoint.cpp). If anything does not fit,
+// the link runs as if there were no copy.
+//
+// $XDG_RUNTIME_DIR/ftlc/<key> has the files of the last link of one command in one directory, and <key>.sock is where
+// its copy listens. The first link of a program only writes the file, and keeps the order of its files.
+
+namespace {
+
+namespace Relink {
+
+#if defined(__linux__) && !defined(FTLC_SELF)
+
+constexpr int idle_minutes = 60;
+constexpr usize seeded = 16, remembered = 32;   // files taken as likely to change: by date at first, then as they do
+
+struct UnitId {
+    u64 id, text;   // what it is and how it is compiled; what it says
+};
+struct Files {
+    Vec<UnitId> units;
+    Vec<u64> changing;   // the last changed last
+};
+struct Request {
+    Ftl::Hash128 compiler;
+    u32 mask;
+    char op;   // 'L': link, 'T': link and say why not, 'Q': quit
+};
+
+int given_argc;
+char** given_argv;
+String base, cwd;   // the files' path without an extension; the directory of the link
+Ftl::Hash128 compiler;
+bool on = false, quick = false, trace = false, known = false;
+Files last, now;
+usize split = 0;
+u32 lines = 0;
+Ftl::Hash128 tables, arguments;
+Clock::time_point parse_start;
+int conn = -1, real_stderr = -1;   // of a link that a copy runs
+int usual_oom_score = 0;
+
+void say(const char* what) {
+    if (!trace) return;
+    String s = "ftlc: relink: " + String(what) + "\n";
+    (void)!write(real_stderr >= 0 ? real_stderr : 2, s.data(), s.size());
+}
+[[noreturn]] void decline(const char* why) {
+    say(why);
+    _exit(0);
+}
+
+String directory() {
+    const char* run = std::getenv("XDG_RUNTIME_DIR");
+    String d = run && *run == '/' ? String(run) + "/ftlc" : "/tmp/ftlc-" + std::to_string(getuid());
+    struct stat st;
+    if (mkdir(d.c_str(), 0700) != 0 && errno != EEXIST) return {};
+    bool own = lstat(d.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077);
+    return own && d.size() < 64 ? d : String();
+}
+
+bool exe_stat(struct stat& st) { return stat("/proc/self/exe", &st) == 0; }
+
+i64 proc_number(const char* file, const char* key) {
+    std::FILE* f = std::fopen(file, "r");
+    char line[256];
+    i64 v = -1;
+    while (f && v < 0 && std::fgets(line, sizeof line, f))
+        if (StringView(line).starts_with(key)) v = std::strtoll(line + std::strlen(key), nullptr, 10);
+    if (f) std::fclose(f);
+    return v;
+}
+i64 memory_available() { return proc_number("/proc/meminfo", "MemAvailable:") * 1024; }
+i64 memory_total() { return proc_number("/proc/meminfo", "MemTotal:") * 1024; }
+i64 memory_used() { return proc_number("/proc/self/status", "VmRSS:") * 1024; }
+void set_oom_score(int n) {
+    if (std::FILE* f = std::fopen("/proc/self/oom_score_adj", "w")) std::fprintf(f, "%d", n), std::fclose(f);
+}
+
+int connect_to(const String& path) {
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    std::memcpy(a.sun_path, path.c_str(), path.size() + 1);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0 && connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) close(fd), fd = -1;
+    return fd;
+}
+bool send_request(int fd, char op, const int* fds) {
+    Request q{};
+    q.op = op, q.compiler = compiler;
+    q.mask = umask(0), umask(q.mask);
+    alignas(cmsghdr) char ctl[CMSG_SPACE(3 * sizeof(int))] = {};
+    iovec v{&q, sizeof q};
+    msghdr m{};
+    m.msg_iov = &v, m.msg_iovlen = 1;
+    if (fds) {
+        m.msg_control = ctl, m.msg_controllen = sizeof ctl;
+        cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(3 * sizeof(int));
+        std::memcpy(CMSG_DATA(c), fds, 3 * sizeof(int));
+    }
+    return sendmsg(fd, &m, MSG_NOSIGNAL) == ssize_t(sizeof q);
+}
+bool receive_request(int fd, Request& q, int* fds) {
+    alignas(cmsghdr) char ctl[CMSG_SPACE(3 * sizeof(int))] = {};
+    iovec v{&q, sizeof q};
+    msghdr m{};
+    m.msg_iov = &v, m.msg_iovlen = 1, m.msg_control = ctl, m.msg_controllen = sizeof ctl;
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, 1000) != 1 || recvmsg(fd, &m, 0) != ssize_t(sizeof q)) return false;
+    cmsghdr* c = CMSG_FIRSTHDR(&m);
+    bool got = c && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(3 * sizeof(int));
+    if (got) std::memcpy(fds, CMSG_DATA(c), 3 * sizeof(int));
+    return got || q.op == 'Q';
+}
+// Asks a copy to go, and waits until its memory is free.
+void retire(const String& path) {
+    int fd = connect_to(path);
+    if (fd < 0) return void(unlink(path.c_str()));
+    char b;
+    pollfd p{fd, POLLIN, 0};
+    if (send_request(fd, 'Q', nullptr) && poll(&p, 1, 3000) == 1) (void)!read(fd, &b, 1);
+    close(fd);
+}
+
+bool read_files(Files& f) {
+    String s;
+    if (!Ftl::read_regular_file(base, s) || s.size() < 32 || s.size() % 8) return false;
+    Vec<u64> w(s.size() / 8);
+    std::memcpy(w.data(), s.data(), s.size());
+    usize nu = w[2], nc = w[3];
+    if (w[0] != compiler.lo || w[1] != compiler.hi || nu > w.size() || nc > w.size() || w.size() != 4 + 2 * nu + nc) return false;
+    for (usize k = 0; k < nu; ++k) f.units.push_back({w[4 + 2 * k], w[5 + 2 * k]});
+    f.changing.assign(w.begin() + 4 + 2 * nu, w.end());
+    return true;
+}
+void write_files(const Files& f) {
+    Vec<u64> w{compiler.lo, compiler.hi, f.units.size(), f.changing.size()};
+    for (UnitId u : f.units) w.push_back(u.id), w.push_back(u.text);
+    w.insert(w.end(), f.changing.begin(), f.changing.end());
+    Ftl::write_file_atomically(base, StringView(reinterpret_cast<const char*>(w.data()), w.size() * 8), false);
+}
+
+// The copy: waits for links, and forks a process for each. Returns in that process, ready to start.
+void serve() {
+    setsid();
+    prctl(PR_SET_NAME, "ftlc-relink");
+    int null = open("/dev/null", O_RDWR);
+    for (int fd : {0, 1, 2}) dup2(null, fd);
+    if (syscall(SYS_close_range, 3u, ~0u, 0u) != 0)
+        for (int fd = 3; fd < 1024; ++fd) close(fd);
+    for (int s : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGINT, SIGTERM, SIGHUP}) signal(s, SIG_DFL);
+    signal(SIGPIPE, SIG_IGN), signal(SIGCHLD, SIG_IGN);
+    usual_oom_score = int(proc_number("/proc/self/oom_score_adj", ""));
+    set_oom_score(1000);
+    prctl(PR_SET_DUMPABLE, 0);   // (a crash would hold the client up until gigabytes are written)
+    if (chdir("/") != 0) _exit(0);
+    Ftl::forget_threads();
+    String path = base + ".sock", fresh = base + "." + std::to_string(getpid());
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    std::memcpy(a.sun_path, fresh.c_str(), fresh.size() + 1);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct stat own, st, exe, exe_now;
+    if (fd < 0 || bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || listen(fd, 8) != 0
+        || rename(fresh.c_str(), path.c_str()) != 0 || stat(path.c_str(), &own) != 0 || !exe_stat(exe)) {
+        unlink(fresh.c_str());
+        _exit(0);
+    }
+    char exe_path[4096];
+    ssize_t n = readlink("/proc/self/exe", exe_path, sizeof exe_path - 1);
+    exe_path[max<ssize_t>(n, 0)] = 0;
+    auto current = [&] { return stat(path.c_str(), &st) == 0 && st.st_ino == own.st_ino; };
+    auto quit = [&] {
+        if (current()) unlink(path.c_str());
+        _exit(0);
+    };
+    // It looks around often: others may need the memory soon.
+    i64 enough = memory_total() / 8;
+    for (auto used = Clock::now();;) {
+        pollfd p{fd, POLLIN, 0};
+        int got = poll(&p, 1, 2000);
+        if (got <= 0) {
+            if (Clock::now() - used > std::chrono::minutes(quick ? 1 : idle_minutes) || !current()
+                || memory_available() < enough || stat(exe_path, &exe_now) != 0 || exe_now.st_ino != exe.st_ino)
+                quit();
+            continue;
+        }
+        used = Clock::now();
+        int c = accept(fd, nullptr, nullptr), fds[3] = {-1, -1, -1};
+        if (c < 0) continue;
+        Request q{};
+        bool ok = receive_request(c, q, fds);
+        if (ok && (q.op == 'Q' || !(q.compiler == compiler))) quit();
+        if (ok && fork() == 0) {
+            // This process waits for the one that links, and tells the client how that ended.
+            close(fd);
+            signal(SIGCHLD, SIG_DFL);
+            pid_t pid = fork();
+            if (pid == 0) {
+                signal(SIGPIPE, SIG_DFL);
+                prctl(PR_SET_DUMPABLE, 1);   // (or the score is not ours to write)
+                set_oom_score(usual_oom_score);
+                prctl(PR_SET_DUMPABLE, 0);
+                prctl(PR_SET_NAME, "ftlc");
+                trace = q.op == 'T';
+                conn = c, real_stderr = fcntl(fds[2], F_DUPFD_CLOEXEC, 10);
+                // It dies with the client: a hangup is a SIGIO.
+                fcntl(c, F_SETFD, FD_CLOEXEC);
+                fcntl(c, F_SETOWN, getpid()), fcntl(c, F_SETFL, O_ASYNC);
+                pollfd up{c, 0, 0};
+                String held = base + "." + std::to_string(getpid());
+                int h = open(held.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+                unlink(held.c_str());
+                if (poll(&up, 1, 0) != 0 || h < 0 || chdir(cwd.c_str()) != 0) _exit(0);
+                dup2(fds[0], 0), dup2(fds[1], 1), dup2(h, 2);
+                for (int f : {h, fds[0], fds[1], fds[2]})
+                    if (f > 2) close(f);
+                umask(q.mask);
+                return;
+            }
+            for (int f : fds) close(f);
+            int ws = 0;
+            char end[2] = {'C', 0};
+            if (pid > 0 && waitpid(pid, &ws, 0) == pid && WIFEXITED(ws)) end[0] = 'X', end[1] = char(WEXITSTATUS(ws));
+            else end[1] = char(WTERMSIG(ws));
+            (void)!write(c, end, 2);
+            _exit(0);
+        }
+        for (int f : fds)
+            if (f >= 0) close(f);
+        close(c);
+    }
+}
+
+// In the process that links for a client: the driver's state, as at the start.
+void start_over() {
+    Ftl::front_end_cache_group(false);
+    Ftl::reset_cell_diagnostics();
+    Ftl::diag_ctx = {};
+    Ftl::Types::struct_display = nullptr, Ftl::Types::enum_display = nullptr;
+    Ftl::lex_options = {};
+    Ftl::parse_setup = {};
+    for (Vec<String>* v : {&asm_reads, &embed_deps, &embed_dirs, &link_want}) v->clear();
+    dropped_members.clear(), header_hashes.clear();
+    last = std::move(now), now = {};
+    on = true;
+    Ftl::relinking = true;
+    std::exit(main_on_large_stack(given_argc, given_argv));
+}
+
+// Called by the parser, before the first file that can change.
+void leave(bool plugins) {
+    f64 took = std::chrono::duration<f64>(Clock::now() - parse_start).count();
+    if (plugins) return say("the program uses plugins: its files are not kept");
+    if (Ftl::diag_errors() || (took < 0.4 && !quick)) return;
+    write_files(now);
+    i64 used = memory_used(), total = memory_total();
+    auto room = [&] { return memory_available() > 2 * used + total / 10; };
+    if (!room()) {
+        glob_t others = {};
+        if (glob((directory() + "/*.sock").c_str(), 0, nullptr, &others) == 0)
+            for (usize k = 0; k < others.gl_pathc; ++k) retire(others.gl_pathv[k]);
+        globfree(&others);
+        if (!room()) return say("not enough free memory to keep the parsed files");
+    }
+    std::fflush(nullptr);
+    if (fork() != 0) return;
+    serve();
+    start_over();
+}
+
+void accept() {
+    std::fflush(nullptr);
+    char b[4096];
+    lseek(2, 0, SEEK_SET);
+    for (ssize_t n; (n = read(2, b, sizeof b)) > 0;) (void)!write(real_stderr, b, usize(n));
+    dup2(real_stderr, 2);
+    say("went on from the kept files");
+    (void)!write(conn, "A", 1);
+}
+
+// Has a copy do the link. -1: this process has to.
+int ask() {
+    int fd = connect_to(base + ".sock");
+    if (fd < 0) return -1;
+    int fds[3] = {0, 1, 2}, status = -1;
+    std::fflush(nullptr);
+    bool accepted = false;
+    char b[2] = {};
+    if (send_request(fd, trace ? 'T' : 'L', fds))
+        while (read(fd, b, 1) == 1) {
+            if (b[0] == 'A') {
+                accepted = true;
+                continue;
+            }
+            if (read(fd, b + 1, 1) != 1 || !accepted) break;
+            if (b[0] == 'X') status = u8(b[1]);
+            else Ftl::diag_driver_message(false, "relinking with the parsed files of the last link failed (signal "
+                                                     + std::to_string(int(b[1])) + "): linking from the start");
+            break;
+        }
+    close(fd);
+    return status;
+}
+
+void given(int argc, char** argv) { given_argc = argc, given_argv = argv; }
+
+// The arguments with those in @-files, which can change while the command does not.
+void expanded(int argc, char** argv) {
+    Ftl::Hasher h;
+    for (int k = 0; k < argc; ++k) h.field(argv[k]);
+    Ftl::Hash128 is = h.finish();
+    if (Ftl::relinking && !(is == arguments)) decline("an @-file has other arguments");
+    arguments = is;
+}
+
+int start(const Options& opt) {
+    if (Ftl::relinking) {
+        // The client has shown what there is to say about the options, and knows if there are colors.
+        std::fflush(nullptr);
+        dup2(real_stderr, 2);
+        int h = open((base + "." + std::to_string(getpid())).c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        unlink((base + "." + std::to_string(getpid())).c_str());
+        Ftl::diag_find_color();
+        if (h < 0) _exit(0);
+        dup2(h, 2), close(h);
+        for (int s : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE}) signal(s, SIG_DFL);
+        return -1;
+    }
+    const char* no = std::getenv("FTLC_NOCACHE");
+    const char* mode = std::getenv("FTLC_RELINK");
+    quick = mode && std::strcmp(mode, "test") == 0;
+    trace = quick || (mode && std::strcmp(mode, "trace") == 0);
+    if ((no && *no && std::strcmp(no, "0") != 0 && !quick) || !uncached_variable().empty()) return -1;
+    if (opt.jit_image || opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only
+        || opt.preprocess || opt.assembly || opt.compile_only || opt.deps || opt.plugin_trace || !opt.facts.empty()
+        || opt.pgo != Options::Pgo::None || !opt.pgo_train.empty() || opt.fix != Ftl::FixMode::Off || opt.test_crash
+        || opt.inputs.empty() || opt.output == "-")
+        return -1;
+    for (const char* in : opt.inputs)
+        if (!is_object_path(in)) return -1;
+    struct stat st;
+    cwd = Ftl::current_dir(), base = directory();
+    if (cwd.empty() || base.empty() || !exe_stat(st)) return base.clear(), -1;
+    Ftl::Hasher c, h;
+    for (u64 v : {u64(st.st_dev), u64(st.st_ino), u64(st.st_size), u64(st.st_mtim.tv_sec), u64(st.st_mtim.tv_nsec)}) c.add_u64(v);
+    compiler = c.finish();
+    h.field(cwd);
+    for (int k = 0; k < given_argc; ++k) h.field(given_argv[k]);
+    Vec<StringView> vars;   // in any order
+    for (char** e = environ; *e; ++e)
+        for (StringView v : {"FTLC_", "SOURCE_DATE_EPOCH=", "TMPDIR=", "TZ=", "NO_COLOR=", "FORCE_COLOR="})
+            if (StringView(*e).starts_with(v) && !StringView(*e).starts_with("FTLC_RELINK=")) vars.push_back(*e);
+    std::ranges::sort(vars);
+    for (StringView v : vars) h.field(v);
+    base += "/" + h.finish().hex();
+    on = true;
+    int status = ask();
+    if (status >= 0) return status;
+    retire(base + ".sock");
+    known = read_files(last);
+    return -1;
+}
+
+// Orders the files of the link, and decides after which of them a copy can stay.
+void order(Vec<Unit>& units) {
+    if (!on) return;
+    UnorderedMap<u64, u32> times;
+    for (Unit& u : units) {
+        String src = std::move(u.src), defs = std::move(u.defs), undefs = std::move(u.undefs);
+        Vec<String> headers = std::move(u.headers);
+        u.src.clear(), u.defs.clear(), u.undefs.clear(), u.headers.clear();
+        u64 id = Ftl::hash128(serialize_unit(u)).lo;
+        Ftl::Hasher text;
+        text.field(src);
+        for (const String& h : headers) text.field(h);
+        u.src = std::move(src), u.defs = std::move(defs), u.undefs = std::move(undefs), u.headers = std::move(headers);
+        id += times[id]++;
+        now.units.push_back({id, text.finish().lo});
+    }
+    auto arrange = [&](const Vec<u32>& to) {
+        Vec<Unit> u;
+        Vec<UnitId> ids;
+        for (u32 k : to) u.push_back(std::move(units[k])), ids.push_back(now.units[k]);
+        units.swap(u), now.units.swap(ids);
+    };
+    if (Ftl::relinking) {
+        UnorderedMap<u64, u32> at;
+        for (usize k = 0; k < now.units.size(); ++k) at[now.units[k].id] = u32(k);
+        Vec<u32> to;
+        for (UnitId u : last.units)
+            if (auto it = at.find(u.id); it != at.end()) to.push_back(it->second);
+        if (to.size() != units.size() || last.units.size() != units.size()) decline("the program has other files");
+        arrange(to);
+        for (usize k = 0; k < split; ++k)
+            if (now.units[k].text != last.units[k].text) decline("a file changed that is not among those at the end");
+        return;
+    }
+    if (!known || units.size() < 2) return;
+    UnorderedMap<u64, u64> was;
+    for (UnitId u : last.units) was[u.id] = u.text;
+    Vec<u64> changed;
+    for (UnitId u : now.units)
+        if (auto it = was.find(u.id); it == was.end() || it->second != u.text) changed.push_back(u.id);
+    Vec<u64>& c = now.changing = last.changing;
+    if (changed.empty() && c.empty()) return;
+    erase_if(changed, [&](u64 id) { return contains(c, id); });
+    if (changed.size() > max<usize>(8, units.size() / 4)) changed.clear();   // (a header that most files read, or other options)
+    if (c.empty()) {
+        Vec<Pair<i64, u64>> dates;
+        struct stat st;
+        for (usize k = 0; k < units.size(); ++k)
+            if (stat(units[k].path.c_str(), &st) == 0) dates.push_back({i64(st.st_mtim.tv_sec), now.units[k].id});
+        std::ranges::stable_sort(dates, {}, &Pair<i64, u64>::first);
+        usize n = min(seeded, units.size() / 8);
+        for (usize k = dates.size() - min(n, dates.size()); k < dates.size(); ++k)
+            if (!contains(changed, dates[k].second)) c.push_back(dates[k].second);
+    }
+    c.insert(c.end(), changed.begin(), changed.end());
+    if (usize most = min(remembered + changed.size(), units.size() / 2); !changed.empty() && c.size() > most)
+        c.erase(c.begin(), c.end() - isize(most));
+    UnorderedMap<u64, u32> rank;
+    for (u64 id : c) rank[id] = u32(rank.size()) + 1;
+    auto rank_of = [&](u32 k) {
+        auto it = rank.find(now.units[k].id);
+        return Pair<bool, u32>{!units[k].cxx, it == rank.end() ? 0 : it->second};
+    };
+    Vec<u32> to(units.size());
+    for (usize k = 0; k < to.size(); ++k) to[k] = u32(k);
+    std::ranges::stable_sort(to, {}, rank_of);
+    while (split < to.size() && !rank_of(to[split]).second) ++split;
+    if (split == to.size()) split = 0;
+    arrange(to);
+}
+
+// The text of the program gets the same number of lines in each link: what follows it has the lines after those.
+void place(Ftl::ProgramFiles& plan) {
+    if (!on || !split) return;
+    if (!Ftl::relinking) lines = plan.next_line + plan.next_line / 8 + 100000;
+    if (plan.next_line > lines) decline("the changed files got much longer");
+    plan.next_line = lines;
+    static i64 read_at;
+    if (!Ftl::relinking) read_at = i64(std::time(nullptr));
+    Ftl::lex_options.kept_units = split, Ftl::lex_options.kept_time = read_at;
+}
+
+void before_parse(const Options& opt, const Ftl::ProgramFiles& plan, const Vec<u8>& main_lines) {
+    parse_start = Clock::now();
+    if (!on || !split) return;
+    if (plan.unit_lines.size() <= split) {
+        if (Ftl::relinking) decline("the program is laid out differently");
+        split = 0;
+        return;
+    }
+    u32 end = plan.unit_lines[split];
+    Ftl::Hasher h;
+    h.add_u64(opt.isa).add_u64(u64(opt.opt_level)).add_u64(end);
+    h.field(StringView(reinterpret_cast<const char*>(main_lines.data()), min<usize>(end, main_lines.size())));
+    for (const auto* sets : {&plan.unit_read_sets, &plan.unit_exact_reads})
+        for (usize k = 0; k < min(split, sets->size()); ++k) {
+            h.add_u64((*sets)[k].size());
+            for (u32 r : (*sets)[k]) h.add_u64(r);
+        }
+    for (usize k = 0; k < min(split, plan.unit_quoted.size()); ++k) h.add_u64(plan.unit_quoted[k]);
+    for (auto [line, read] : plan.line_reads)
+        if (line < end) h.add_u64(line).add_u64(read);
+    for (const Ftl::LineMapEntry& e : plan.map)
+        if (e.first >= lines && e.first < end) h.field(e.file).add_u64(e.first).add_u64(e.orig_line);
+    Ftl::Hash128 t = h.finish();
+    if (Ftl::relinking && !(t == tables)) decline("the files before the changed ones are read differently");
+    tables = t;
+    Ftl::parse_checkpoint.unit = split, Ftl::parse_checkpoint.line = end;
+    Ftl::parse_checkpoint.leave = leave, Ftl::parse_checkpoint.accept = accept, Ftl::parse_checkpoint.decline = decline;
+}
+
+void parsed() {
+    if (!on || Ftl::relinking) return;
+    if (quick || std::chrono::duration<f64>(Clock::now() - parse_start).count() >= 0.4) write_files(now);
+    else if (known) unlink(base.c_str());
+}
+
+#else
+
+void given(int, char**) {}
+void expanded(int, char**) {}
+int start(const Options&) { return -1; }
+void order(Vec<Unit>&) {}
+void place(Ftl::ProgramFiles&) {}
+void before_parse(const Options&, const Ftl::ProgramFiles&, const Vec<u8>&) {}
+void parsed() {}
+
+#endif
+
+}
+}

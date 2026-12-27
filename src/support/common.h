@@ -104,6 +104,7 @@ inline constexpr bool skip_teardown = true;
 #endif
 
 inline bool repl_worker = false;
+inline bool relinking = false;   // the process went on from an earlier link's
 inline bool c_cell = false;
 struct CellError {};
 void reset_cell_diagnostics();
