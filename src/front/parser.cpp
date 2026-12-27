@@ -1516,18 +1516,20 @@ const Entry* Parser::lookup_prior(u32 sym, i64 ns) {
     Override sv(matching_decl_, true);
     return ns >= 0 ? lookup_in(u32(ns), sym) : lookup(sym);
 }
-// After a declaration of sym in ns, the tokens before at: when it only repeated another unit's, this unit has it too.
+// After a declaration of sym in ns, the tokens before at: when it only repeated another unit's, this unit has it too,
+// and when it repeated one of another header, so has each unit that reads this header.
 void Parser::declared_again(u32 sym, EntryKind kind, u32 ns, usize at) {
     if (!view_filter_ || !cxx() || in_runtime() || depth() != 0 || class_body_depth_ != 0 || sym >= table_.size()) return;
-    const Entry* unseen = nullptr;
+    const Entry* prior = nullptr;
+    u32 read = read_of_line(toks_[at ? at - 1 : 0].loc().line);
     for (const Entry& e : table_[sym]) {
         if (e.kind != kind || e.ns != ns || e.depth != 0 || e.rt || e.member || !e.unit) continue;
-        if (!entry_unseen(e)) return;
-        unseen = &e;
+        if (read ? e.read == read : !entry_unseen(e)) return;
+        prior = &e;
     }
-    if (!unseen) return;
-    Entry again = *unseen;
-    again.unit = u32(tu_count_ + 1), again.read = read_of_line(toks_[at ? at - 1 : 0].loc().line);
+    if (!prior) return;
+    Entry again = *prior;
+    again.unit = u32(tu_count_ + 1), again.read = read;
     forget_lookup(sym);
     table_[sym].push_back(again);
     scopes_[0].push_back(sym);

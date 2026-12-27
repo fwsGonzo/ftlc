@@ -1660,6 +1660,11 @@ Type* Parser::struct_spec() {
     Type* st = slot;
     if (view_filter_ && cxx() && !anon && class_body_depth_ > 0 && !st->sd->outer && !fn_ && !in_runtime())
         tu_view_decls_[st].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+    // Another unit's class, declared again here (also as `class C&` in a class body), is this unit's now, too.
+    if (view_filter_ && cxx() && !anon && !st->sd->outer && !st->sd->local_fn && st->sd->ns == cur_ns_) {
+        Override outside(class_body_depth_, 0);
+        declared_again(name, EntryKind::Type, cur_ns_, name_pos + 1);
+    }
     if (!anon && !lx_.attrs.empty()) {
         auto it = std::ranges::lower_bound(lx_.attrs, name_pos, {}, &LexResult::AttrRec::at);
         if (it != lx_.attrs.end() && it->at == name_pos && it->cls) {
