@@ -509,7 +509,8 @@ class Parser {
             sym_co_yield_kw_ = interner().intern("__ftl_co_yield_kw");
             sym_co_ret_val_ = interner().intern("__ftl_co_ret_val");
         }
-        token_room_ = 65536 + lx.lazy_bytes / 2 + lx.lib_demand_room + coro_room;
+        // The copies that pack expansions leave go here, and the tokens cannot move: address space, which costs nothing unused.
+        token_room_ = (usize{1} << 21) + toks_.size() / 8 + lx.lazy_bytes / 2 + lx.lib_demand_room + coro_room;
         toks_.reserve(toks_.size() + token_room_ + min<usize>(lx.plugin_attrs.size() * 16384, usize{1} << 22));
         prog_end_ = toks_.size();
         if (unit_langs_) {
