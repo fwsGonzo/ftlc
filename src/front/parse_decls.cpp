@@ -5055,8 +5055,8 @@ void Parser::declare_pending(u32 sym, int demand) {
     if (demand == 0 || (demand == 1 && lib_prefix_ && !(how & 4))) how &= 1;
     how &= 3;
     if (!how) return;
-    // (A C unit has no use for the C++ library's; the C runtime's are for both.)
-    auto cxx_only = [&](usize p) { return lang_at(p) && !runtime_c_pos(p); };
+    // (A C unit has no use for the C++ library's; the C runtime's and the intrinsics are for both.)
+    auto cxx_only = [&](usize p) { return lang_at(p) && !runtime_c_pos(p) && !in_ranges(lx_.c_shared_lib, p); };
     if (how == 1 && unit_langs_ && !prog_.cxx && cxx_only(decl_at_[sym] - 1)) {
         auto more = decl_more_.find(sym);
         if (more == decl_more_.end() || std::ranges::all_of(more->second, cxx_only)) return;
