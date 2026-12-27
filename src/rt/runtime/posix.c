@@ -563,7 +563,9 @@ struct sockaddr_storage { sa_family_t ss_family; char __ss_padding[118]; unsigne
 struct in_addr { in_addr_t s_addr; };
 struct ip_mreq { struct in_addr imr_multiaddr; struct in_addr imr_interface; };
 struct sockaddr_in { sa_family_t sin_family; in_port_t sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
-struct in6_addr { unsigned char s6_addr[16]; };
+struct in6_addr {
+  union { unsigned char s6_addr[16]; unsigned short s6_addr16[8]; unsigned int s6_addr32[4]; };
+};
 struct ipv6_mreq { struct in6_addr ipv6mr_multiaddr; unsigned int ipv6mr_interface; };
 const struct in6_addr in6addr_any = {{0}};
 const struct in6_addr in6addr_loopback = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
