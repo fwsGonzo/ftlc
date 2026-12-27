@@ -63,5 +63,9 @@ printf '#pragma once\n#ifdef EXTRA\ninline int extra() { return EXTRA; }\n#endif
 printf '#include "op.h"\nint first() { return P{1} != P{2}; }\n' > op1.cpp
 printf '#define EXTRA 4\n#include "op.h"\nint first();\nextern "C" int tp(int);\nint main() { return first() + (P{1} != P{2}) + extra() + tp(1) - 9; }\n' > op2.cpp
 "$cc" -w op1.cpp op2.cpp tp.c -o op 2> log && ./op; check mixed-static-operator $? 0
+printf '#pragma once\nstruct Arena { int a = 1; int get() const NOTHROW { return a; } };\n' > cls.h
+printf '#define NOTHROW\n#include "cls.h"\nint first() { return Arena{}.get(); }\n' > cls1.cpp
+printf '#define NOTHROW noexcept\n#include "cls.h"\nint first();\nextern "C" int tp(int);\nint main() { return first() + Arena{}.get() + tp(1) - 5; }\n' > cls2.cpp
+"$cc" -w cls1.cpp cls2.cpp tp.c -o cls 2> log && ./cls; check mixed-class $? 0
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

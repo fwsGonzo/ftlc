@@ -1560,7 +1560,7 @@ Type* Parser::struct_spec() {
     bool defines = is(Tok::LBrace) || (cxx() && is(Tok::Colon) && peek(1).kind != Tok::Colon);
     if (cxx() && slot && !anon && depth() == 0 && class_body_depth_ == 0 && !nested_outer_ && defines
         && slot->is_struct() && slot->sd->complete && slot->sd->def_pos >= user_start_ && slot->sd->def_unit != tu_count_
-        && !(tu_main_lines_ && in_tu_main(loc)))
+        && (!in_tu_main(loc) || in_group_header(loc)))
         if (usize k = tu_first_difference(slot->sd->def_pos, pos_); k != SIZE_MAX) {
             odr_differs(slot->sd->def_pos, k, name, loc);
             replaced_class_ = slot;   // (each unit has its own: the header reads differently there)
