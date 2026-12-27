@@ -1646,7 +1646,12 @@ Type* Parser::struct_spec() {
         sd->shadows_lib = own_class
             || (cxx() && !anon && !in_runtime() && !cur_ns_ && !sd->outer && depth() == 0 && interner().name(name) == "string");
         sd->str_view = cxx() && in_runtime() && !cur_ns_ && !sd->outer && interner().name(name) == "string_view";
-        if (cxx() && !anon) declare(name, EntryKind::Type, slot, 0, loc);
+        // (`const class Camera&` in a class body: the namespace gets the class, not the class that names it.)
+        bool ns_class = cxx() && !anon && !sd->outer && !defines && !fwd_decl && class_body_depth_ > 0 && depth() == 0;
+        if (ns_class) {
+            Override outside(class_body_depth_, 0);
+            declare(name, EntryKind::Type, slot, 0, loc);
+        } else if (cxx() && !anon) declare(name, EntryKind::Type, slot, 0, loc);
         else if (anon_td_ >> 32 == pos_) sd->linkage_name = u32(anon_td_);
         if (cxx() && !anon && sd->outer && depth() == 0 && class_body_depth_ > 0)
             member_shadows_.push_back({name, slot});
