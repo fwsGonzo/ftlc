@@ -995,6 +995,9 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         && stack.back().kind == EntryKind::Var
         && (in_tu_main(loc.line ? loc : peek().loc())
             || (tu_main_lines_ && header_static_again(&stack.back(), loc.line ? loc : peek().loc())));
+    // (A using-declaration of a header's static constant: each unit has its own.)
+    no_conflict |= bringing_ && kind == EntryKind::Var && depth() == 0 && !stack.empty()
+        && stack.back().kind == EntryKind::Var && stack.back().unit && stack.back().unit != tu_count_ + 1;
     if (!stack.empty() && stack.back().depth == depth() && kind != EntryKind::Func
         && stack.back().kind != EntryKind::Func && !shadows_runtime && kind != EntryKind::Namespace
         && (depth() > 0 || stack.back().ns == cur_ns_)
