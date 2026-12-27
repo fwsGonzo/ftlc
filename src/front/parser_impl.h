@@ -357,7 +357,7 @@ struct Entry {
     bool rt = false;
     bool member = false;
     bool in_std = false;
-    bool exact = false;   // (an enumerator with other values in other files)
+    bool exact = false;   // (an enumerator or typedef that other files have otherwise)
     u32 depth;
     void* p;
     i64 value;
@@ -3141,12 +3141,13 @@ class Parser {
     bool reads_have(const Vec<u32>& reads, u32 read) const;
     bool unseen_exact(const void* p) const;
     usize seeing_unit() const;
-    bool exact_views_ = false;   // some function, template or enumerator of a header differs between files
+    bool exact_views_ = false;   // some function, template, typedef or enumerator of a header differs between files
     bool other_units_template(const TemplateDef* td) const;
     bool view_hides(const void* p, bool enums = false) const;
     bool unit_hides(const void* p, usize unit, bool enums = false) const;
     bool unplaced_inst() const;
     bool entry_unseen(const Entry& e) const;
+    bool other_reading_only(const Entry& e) const;
     bool matching_decl_ = false;
     const Entry* lookup_prior(u32 sym, i64 ns = -1);
     void declared_again(u32 sym, EntryKind kind, u32 ns, usize at);

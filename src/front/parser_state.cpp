@@ -1015,6 +1015,15 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
     no_conflict |= cxx() && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !stack.empty()
         && stack.back().kind == EntryKind::Type && stack.back().unit && entry_unseen(stack.back())
         && !class_head_name(static_cast<Type*>(p), sym) && !class_head_name(static_cast<Type*>(stack.back().p), sym);
+    // (The same of one header, or of an unnamed enumeration's enumerator, that another macro gives this unit.)
+    bool other_reading = false;
+    if (cxx() && depth() == 0 && class_body_depth_ == 0 && !stack.empty() && stack.back().kind == kind
+        && stack.back().ns == cur_ns_ && stack.back().p != p && other_reading_only(stack.back())
+        && (kind == EntryKind::EnumConst
+            || (kind == EntryKind::Type && !class_head_name(static_cast<Type*>(p), sym)
+                && !class_head_name(static_cast<Type*>(stack.back().p), sym)
+                && !same_type_cv(static_cast<Type*>(stack.back().p), static_cast<Type*>(p)))))
+        no_conflict = other_reading = exact_views_ = true;
     if (!stack.empty() && stack.back().depth == depth() && kind != EntryKind::Func
         && stack.back().kind != EntryKind::Func && !shadows_runtime && kind != EntryKind::Namespace
         && (depth() > 0 || stack.back().ns == cur_ns_)
@@ -1099,6 +1108,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
         u32 line = kind != EntryKind::Template && loc.line ? loc.line : toks_[at].loc().line;
         stack.back().unit = u32(tu_count_ + 1), stack.back().read = read_of_line(line);
     }
+    if (exact_views_ && stack.back().unit && (kind == EntryKind::Type || kind == EntryKind::EnumConst)) [[unlikely]]
+        if (other_reading || any_of(stack, [&](const Entry& e) { return e.exact && e.kind == kind && e.ns == cur_ns_; }))
+            for (Entry& e : stack)
+                if (e.kind == kind && e.ns == cur_ns_ && e.unit) e.exact = true;
     if (unit_langs_) note_lib_entry(sym, stack.back());
     scopes_.back().push_back(sym);
 }

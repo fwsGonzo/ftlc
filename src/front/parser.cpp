@@ -1529,6 +1529,7 @@ usize Parser::seeing_unit() const {
     if (pos >= tu_start_) return tu_count_;
     u32 read = read_of_line(toks_[pos].loc().line);
     bool inst = fn_ && (fn_->inst_of || fn_->tmpl_inst || fn_->inst_depth);
+    for (const Type* c = fn_ ? fn_->cls : nullptr; c && !inst; c = c->sd ? c->sd->outer : nullptr) inst = c->sd && c->sd->tmpl;
     return !read || (fn_ && !inst && read_of_line(fn_->loc.line) == read) ? unit_of(pos) - 1 : tu_count_;
 }
 
@@ -1554,6 +1555,11 @@ bool Parser::entry_unseen(const Entry& e) const {
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;
     return !e.read || !reads_have((*parse_setup.unit_reads)[tu_count_], e.read);
+}
+// Whether e stands in a reading of a header that this unit does not have, even if it reads the header.
+bool Parser::other_reading_only(const Entry& e) const {
+    return view_filter_ && !in_runtime() && e.unit && e.unit != tu_count_ + 1 && e.read
+        && tu_count_ < parse_setup.exact_reads->size() && !reads_have((*parse_setup.exact_reads)[tu_count_], e.read);
 }
 // The entry a declaration may repeat: it can be another unit's.
 const Entry* Parser::lookup_prior(u32 sym, i64 ns) {
