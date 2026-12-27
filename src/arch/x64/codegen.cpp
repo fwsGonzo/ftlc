@@ -9153,7 +9153,7 @@ bool Executable::memo(IR::Function& f, int level) {
 
 static void memo_done(const Function& f, MemoPending& p, const FuncCode& out) {
     FuncMemo* fm = func_memo;
-    if (!f.local_consts.empty() || f.asm_impossible_at) return;
+    if (!f.local_consts.empty() || f.asm_impossible_at || !out.asm_calls.empty()) return;
     if (p.stored.empty() && fm->disk.empty() && fm->record.empty()) return;
     CodeRefs mem = f.byte_loop && !p.mem.empty() ? memo_refs_mem(p) : CodeRefs();
     String now = encode_code(out, f.byte_loop && !p.mem.empty() ? mem : p.refs);
@@ -9202,7 +9202,8 @@ static void code_of(Function& f, const Module& m, const CodegenOptions& opts, Fu
     out = FuncCode();
     ++c->misses;
     generate(&f, m, opts, out);
-    out.cached = {std::move(key), encode_code(out, refs), {}};
+    // (encode_code leaves asm_calls out.)
+    out.cached = {std::move(key), out.asm_calls.empty() ? encode_code(out, refs) : String(), {}};
 }
 
 void Executable::take(IR::Function& f) {
@@ -9213,7 +9214,7 @@ void Executable::take(IR::Function& f) {
     if (p && !p->pack_key.empty()) {
         ++func_code_cache->misses;
         generate(&f, *m_, opts_, out);
-        bool keep = f.local_consts.empty() && !f.asm_impossible_at;
+        bool keep = f.local_consts.empty() && !f.asm_impossible_at && out.asm_calls.empty();
         out.cached = {std::move(p->pack_key), keep ? encode_code(out, p->refs) : String(), {}};
     } else {
         code_of(f, *m_, opts_, out);
@@ -9244,7 +9245,8 @@ bool Executable::same_code(const IR::Function& a, const IR::Function& b) {
     auto bytes = [](const FuncCode& c) {
         return StringView(reinterpret_cast<const char*>(c.a.code.data()), c.a.code.size());
     };
-    return bytes(x) == bytes(y) && x.entry == y.entry && x.line_aligned == y.line_aligned
+    return x.asm_calls.empty() && y.asm_calls.empty()
+        && bytes(x) == bytes(y) && x.entry == y.entry && x.line_aligned == y.line_aligned
         && x.code_hash == y.code_hash && x.frame_bytes == y.frame_bytes && x.spill_slots == y.spill_slots
         && std::ranges::equal(x.abs, y.abs, {}, abs, abs) && std::ranges::equal(x.calls, y.calls, {}, call, call)
         && std::ranges::equal(x.pool, y.pool, {}, pool, pool);

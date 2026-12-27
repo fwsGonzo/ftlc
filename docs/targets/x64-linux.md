@@ -36,6 +36,8 @@ cc -no-pie -pthread main.o -lSDL3 -lvulkan -o app
 - A library that looks a function up by name finds one with `__attribute__((export_name("name")))` when the program is
   linked with `-Wl,--export-dynamic-symbol=name`.
 - `-Wl,--export=NAME` lets the libraries call the program's `extern "C"` function `NAME` by its name.
+- The build cache (`--cache`) keeps the object. Make archives with `ar`'s `D`: with time stamps in them, rebuilding them
+  makes the next link miss.
 - Threads and `dlopen` are the system's. The option does not go with `-fdlopen`, `-c`, `-S` or `-E`.
 
 ## Shared libraries (`-fdlopen`, experimental)

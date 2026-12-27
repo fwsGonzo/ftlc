@@ -65,5 +65,24 @@ ar qcS "$out/mach.a" "$out/mach.o"
 "$compiler" --native-object "$out/usemach.o" "$out/mach.a" -o "$out/whole.o"
 cc -no-pie -pthread "$out/whole.o" -o "$out/whole"
 "$out/whole"
+# The build cache gives the same object back, and does not make it executable.
+for i in 1 2; do
+    rm -f "$out/whole.o"
+    env -u FTLC_NOCACHE FTLC_CACHE=1 FTLC_CACHE_DIR="$out/cache" \
+        "$compiler" --native-object "$out/usemach.o" "$out/mach.a" -o "$out/whole.o"
+    test ! -x "$out/whole.o"
+    cp "$out/whole.o" "$out/whole$i.o"
+done
+cmp "$out/whole1.o" "$out/whole2.o"
+# Another output's link reuses the code of the functions, among them the entry of a thread.
+printf '#include <thread>\nint main() { int r = 1; std::thread([&] { r = 0; }).join(); return r; }\n' > "$out/thread.cpp"
+"$compiler" --native-object -O3 "$out/thread.cpp" -o "$out/thread0.o"
+for i in 1 2; do
+    env -u FTLC_NOCACHE FTLC_CACHE=1 FTLC_CACHE_DIR="$out/cache" \
+        "$compiler" --native-object -O3 "$out/thread.cpp" -o "$out/thread$i.o"
+    cmp "$out/thread0.o" "$out/thread$i.o"
+done
+cc -no-pie -pthread "$out/thread2.o" -o "$out/thread"
+"$out/thread"
 if [ -e "$out/-O3.bgra" ]; then cmp "$out/-O0.bgra" "$out/-O3.bgra"; fi
 echo "native object: passed${skipped[*]:+ (not run here: ${skipped[*]})}"
