@@ -1105,8 +1105,10 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
 
 // The entries for sym that ended with the unit this token stands in.
 const Vec<Entry>* Parser::ended_entries(u32 sym, bool group) const {
-    if (ended_names_.empty() || pos_ >= tu_start_ || in_runtime() || !cxx()) return nullptr;
-    u64 unit = u64(std::ranges::upper_bound(tu_starts_, pos_) - tu_starts_.begin());
+    if (ended_names_.empty() || in_runtime() || !cxx()) return nullptr;
+    usize pos = home_pos();
+    if (pos >= tu_start_) return nullptr;
+    u64 unit = u64(std::ranges::upper_bound(tu_starts_, pos) - tu_starts_.begin());
     if (group) {
         if (unit >= group_ends_.size() || group_ends_[unit] == unit) return nullptr;
         unit = group_ends_[unit];
@@ -1119,14 +1121,69 @@ const Entry* Parser::ended_name(u32 sym, i64 ns) const {
     for (bool group : {false, true}) {
         const Vec<Entry>* own = ended_entries(sym, group);
         if (!own) continue;
-        if (ns < 0) {
-            if (const Entry* e = lookup_ns(*own, sym, nullptr)) return e;
-            continue;
+        const Entry* best = nullptr;
+        int best_rank = 1 << 30;
+        for (usize i = own->size(); i-- > 0;) {
+            const Entry& x = (*own)[i];
+            if (type_lookup_hides(x)) continue;
+            u32 n = ended_ns(x.ns);
+            int r = ns < 0 ? ns_rank(n) : x.ns == u32(ns) || n == u32(ns) ? 0 : -1;
+            if (r >= 0 && r < best_rank) best = &x, best_rank = r;
         }
-        for (usize i = own->size(); i-- > 0;)
-            if ((*own)[i].ns == u32(ns) && !type_lookup_hides((*own)[i])) return &(*own)[i];
+        if (best) return best;
     }
     return nullptr;
+}
+
+// A static function that ends with its file. Those of one name and namespace make a chain.
+void Parser::ended_func(u32 sym, Func* f) {
+    fn_views_ = cand_filters_ = true;
+    auto& own = ended_names_[u64(tu_count_) << 32 | sym];
+    for (Entry& e : own)
+        if (e.kind == EntryKind::Func && e.ns == f->ns) {
+            auto* head = static_cast<Func*>(e.p);
+            f->next_overload = head;
+            ended_tails_[f] = ended_tails_[head];
+            e.p = f, e.seq = min(e.seq, f->seq);
+            return;
+        }
+    own.push_back({EntryKind::Func, 0, f, 0, false, f->ns});
+    own.back().seq = f->seq;
+    ended_tails_[f] = f;
+}
+
+// Whether an ended file's text is being read, and f is a static function of the file that is being compiled now.
+bool Parser::other_files_static(const Func* f) const {
+    return (f->attrs & FnAttr::Internal) && !f->runtime && !ended_tails_.contains(f) && home_pos() < tu_start_
+        && !in_runtime() && main_line(f->loc.line) == 1;
+}
+
+// The namespace that n's names are found in: a file's unnamed ones are inline until it ends.
+u32 Parser::ended_ns(u32 n) const {
+    while (n && (nss_[n].inl || contains(ended_unnamed_, n))) n = nss_[n].parent;
+    return n;
+}
+
+// Where the text being read stands. A pack expansion reads copies, after the program: they are where it was read.
+usize Parser::home_pos() const {
+    if (pos_ < prog_end_ || copy_homes_.empty()) return pos_;
+    auto it = std::ranges::upper_bound(copy_homes_, pos_, {}, &Pair<usize, usize>::first);
+    return it == copy_homes_.begin() ? pos_ : (--it)->second;
+}
+
+// For a template of an ended file, instantiated among another file's names: its own file's come first.
+const Entry* Parser::own_unit_first(u32 sym, const Entry* e) const {
+    if (e && (e->depth || e->member || e->kind == EntryKind::Namespace)) return e;
+    usize pos = home_pos();
+    if (e && (pos >= tu_start_ || in_runtime() || main_line(toks_[pos].loc().line) != 1)) return e;
+    const Entry* own = ended_name(sym);
+    if (!own || (e && !e->rt && ns_rank(ended_ns(own->ns)) > ns_rank(e->ns))) return e;
+    if (own->kind != EntryKind::Func) return own;
+    if (e && e->kind == EntryKind::Template && !static_cast<TemplateDef*>(e->p)->is_class) return e;
+    if (auto t = ended_tails_.find(static_cast<Func*>(own->p)); t != ended_tails_.end())   // with the overloads that remain
+        t->second->next_overload = e && e->kind == EntryKind::Func && !e->rt && e->ns == ended_ns(own->ns)
+            ? static_cast<Func*>(e->p) : nullptr;
+    return own;
 }
 
 const Entry* Parser::lookup(u32 sym) const {
@@ -1295,7 +1352,7 @@ const Entry* Parser::lookup_scopes(u32 sym) const {
             return e && e->depth >= c->depth ? e : c;
         }
     const Entry* e = lookup_table(sym);
-    return e || ended_names_.empty() ? e : ended_name(sym);
+    return ended_names_.empty() ? e : own_unit_first(sym, e);
 }
 
 bool Parser::hidden_locally(u32 sym) const {

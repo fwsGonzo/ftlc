@@ -11353,6 +11353,7 @@ usize Parser::append_tokens(const Vec<Token>& tk, Token end) {
     if (toks_.size() + tk.size() + 1 > toks_.capacity())
         fatal(peek().loc(), "internal: token stream capacity exceeded");
     usize start = toks_.size();
+    if (tu_main_lines_ && cxx() && !in_runtime()) copy_homes_.push_back({start, home_pos()});
     end.kind = Tok::Eof;
     toks_.insert(toks_.end(), tk.begin(), tk.end());
     toks_.push_back(end);
@@ -11368,6 +11369,7 @@ void Parser::drop_synthetic(usize start, usize n) {
     for (usize k = start; k < start + n; ++k)
         if (toks_[k].kind == Tok::LBrace) return;
     toks_.resize(start);
+    while (!copy_homes_.empty() && copy_homes_.back().first >= start) copy_homes_.pop_back();
     while (!lx_.attrs.empty() && lx_.attrs.back().at >= start) lx_.attrs.pop_back();
     peek_lim_ = 0;
     no_fold_at_.forget(start, start + n), no_pattern_at_.forget(start, start + n);

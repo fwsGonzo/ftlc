@@ -1040,6 +1040,13 @@ class Parser {
     Vec<u32> group_ends_;   // by unit: the last one of its group, with which the names of the group's headers ended
     const Vec<Entry>* ended_entries(u32 sym, bool group = false) const;
     const Entry* ended_name(u32 sym, i64 ns = -1) const;
+    UnorderedMap<const Func*, Func*> ended_tails_;   // the last of each chain of static functions in ended_names_
+    Vec<u32> ended_unnamed_;                          // unnamed namespaces that ended with their files
+    void ended_func(u32 sym, Func* f);
+    u32 ended_ns(u32 n) const;
+    usize home_pos() const;
+    Vec<Pair<usize, usize>> copy_homes_;   // copied tokens' start, and where the parser was in the text they are of
+    const Entry* own_unit_first(u32 sym, const Entry* e) const;
     UnorderedMap<u32, TemplateDef*> tu_prev_templates_;
     bool names_own_params(const TemplateDef* m, usize lt, usize end) const;
     bool heads_another_spec(const TemplateDef* m, usize q, const TemplateDef* own, const TemplateDef* ct);
@@ -3142,7 +3149,10 @@ class Parser {
     bool matching_decl_ = false;
     const Entry* lookup_prior(u32 sym, i64 ns = -1);
     void declared_again(u32 sym, EntryKind kind, u32 ns, usize at);
-    bool fn_hidden(Func* f) { return f->view_kept && fn_view_hides(f); }
+    bool fn_hidden(Func* f) {
+        return (f->view_kept && fn_view_hides(f)) || (!ended_tails_.empty() && other_files_static(f));
+    }
+    bool other_files_static(const Func* f) const;
     bool fn_view_hides(Func* f);
     static const void* ns_view_key(u64 id) { return reinterpret_cast<const void*>(uptr(id) * 2 + 1); }
     mutable Vec<u32> ns_view_seen_;

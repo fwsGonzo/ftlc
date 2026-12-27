@@ -1508,10 +1508,11 @@ bool Parser::unplaced_inst() const {
 // The unit whose readings of the headers count here. Tokens of an earlier unit's header are read again for this one's
 // template instances and default arguments, but for a function of that header itself it is the earlier one.
 usize Parser::seeing_unit() const {
-    if (pos_ >= tu_start_) return tu_count_;
-    u32 read = read_of_line(toks_[pos_].loc().line);
+    usize pos = home_pos();
+    if (pos >= tu_start_) return tu_count_;
+    u32 read = read_of_line(toks_[pos].loc().line);
     bool inst = fn_ && (fn_->inst_of || fn_->tmpl_inst || fn_->inst_depth);
-    return !read || (fn_ && !inst && read_of_line(fn_->loc.line) == read) ? unit_of(pos_) - 1 : tu_count_;
+    return !read || (fn_ && !inst && read_of_line(fn_->loc.line) == read) ? unit_of(pos) - 1 : tu_count_;
 }
 
 bool Parser::other_units_template(const TemplateDef* td) const {
@@ -1532,7 +1533,7 @@ bool Parser::entry_unseen(const Entry& e) const {
         return e.unit != unit + 1 && unit < parse_setup.exact_reads->size()
             && (!e.read || !reads_have((*parse_setup.exact_reads)[unit], e.read));
     }
-    if (!e.unit || e.unit == tu_count_ + 1 || matching_decl_ || pos_ < tu_start_ || unplaced_inst() || in_runtime()
+    if (!e.unit || e.unit == tu_count_ + 1 || matching_decl_ || home_pos() < tu_start_ || unplaced_inst() || in_runtime()
         || tu_count_ >= parse_setup.unit_reads->size())
         return false;
     return !e.read || !reads_have((*parse_setup.unit_reads)[tu_count_], e.read);
@@ -1574,7 +1575,7 @@ bool Parser::ns_view_hides(u64 id) const {
 bool Parser::fn_view_hides(Func* f) {
     if (f->view_exact) [[unlikely]]
         return unplaced_inst() ? f->exact_older : unseen_exact(f);
-    if (pos_ < tu_start_ || unplaced_inst() || in_runtime()) return false;
+    if (home_pos() < tu_start_ || unplaced_inst() || in_runtime()) return false;
     Vec<Pair<u32, u32>>& v = tu_view_decls_.find(f)->second;
     if (v.back().first == tu_count_) return false;
     if (view_hides(f)) return true;
@@ -1582,7 +1583,7 @@ bool Parser::fn_view_hides(Func* f) {
     return false;
 }
 bool Parser::view_hides(const void* p, bool enums) const {
-    if (pos_ < tu_start_ || unplaced_inst() || in_runtime() || !cxx()) return false;
+    if (home_pos() < tu_start_ || unplaced_inst() || in_runtime() || !cxx()) return false;
     return unit_hides(p, tu_count_, enums);
 }
 
@@ -1731,6 +1732,7 @@ void Parser::end_translation_unit() {
             nss_[k].sym =
                 interner().intern("(tu" + std::to_string(tu_count_) + "-anonymous" + std::to_string(k) + ")");
             nss_[k].inl = false;
+            ended_unnamed_.push_back(u32(k));
         }
     forget_all_lookups();
 }
@@ -1894,6 +1896,7 @@ void Parser::unit_funcs_end() {
             else st.erase(st.begin() + i);
             f->next_overload = nullptr;
             if (!gone) unit_hidden_funcs_[sym].push_back(f);
+            else if (cxx() && (f->attrs & FnAttr::Internal)) ended_func(sym, f);
             break;
         }
     }
