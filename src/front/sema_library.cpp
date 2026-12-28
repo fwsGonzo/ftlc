@@ -3460,8 +3460,8 @@ Expr* Parser::finish_minmax(StringView name, Type* explicit_t, Vec<Expr*>& a, Sr
         if (ref && a.size() == 2 && x->ty->is_arith() && y->ty->is_arith()) {
             Expr* pre = nullptr;
             for (Expr** e : {&x, &y})
-                if (bool object = (*e)->is_lvalue() && !(*e)->bit_width; object && is_pure(*e)) continue;
-                else if (!object) {
+                if (bool bits = comma_last(*e)->bit_width; (*e)->is_lvalue() && !bits && is_pure(*e)) continue;
+                else if (!(*e)->is_lvalue() || bits) {   // (a reference to a bit-field is to a copy)
                     Var* v = new_temp(Types::unqual(t), loc);
                     pre = comma(pre, assign(var_ref(v, loc), *e));
                     *e = var_ref(v, loc);
