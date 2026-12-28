@@ -1124,7 +1124,7 @@ class FullUnroller {
                     if (p->op == Op::Add) return self(self, p->ops[0], d + 1) || self(self, p->ops[1], d + 1);
                     return false;
                 };
-                return trip <= 8 && has_alloca(has_alloca, a, 0);
+                return arch_info.arch == Arch::A64 && trip <= 8 && has_alloca(has_alloca, a, 0);
             };
             for (Block* x : body)
                 for (Inst* i : x->insts)
