@@ -94,11 +94,43 @@ int main() {
     }
 }
 C
+# size(), empty(), capacity() and clear() read two fields: a vector that a call returns is still made once.
+cat > once.cpp <<'C'
+#include <cstdio>
+#include <vector>
+struct Big { int w[5]; };
+static int calls;
+[[gnu::noinline]] static std::vector<Big> make(int n) { calls++; return std::vector<Big>(n); }
+[[gnu::noinline]] static std::vector<Big>& same(std::vector<Big>& v) { calls++; return v; }
+static const std::size_t global = make(5).size();
+struct Holder { std::vector<Big> v; Holder* self() { calls++; return this; } };
+int main() {
+    printf("%zu %d\n", global, calls);
+    calls = 0;
+    const std::size_t& bound = make(3).size();
+    printf("%zu %zu %d %d %d\n", bound, make(3).capacity(), make(2).empty(), make(0).empty(), calls);
+    calls = 0;
+    std::vector<Big> a(1), b(2);
+    std::size_t n = (a.empty() ? a : same(b)).size();
+    same(a).clear();
+    printf("%zu %zu %d\n", n, a.size(), calls);
+    std::vector<std::vector<Big>> rows{make(1), make(2)};
+    int i = 0;
+    n = rows[i++].size();
+    printf("%zu %d\n", n, i);
+    calls = 0;
+    Holder h{make(4)};
+    n = h.self()->self()->self()->self()->self()->self()->self()->self()->self()->self()->self()->self()->self()->self()
+            ->self()->self()->self()->self()->v.size();
+    printf("%zu %d\n", n, calls);
+}
+C
 for o in -O0 -O2 -O3; do
     (
         "$cc" $o -w -std=c++23 --host-callable vector.cpp -o vector$o; run ./vector$o > vector$o.log 2>&1
         "$cc" $o -w -std=c++23 --host-callable -mno-rvv alloc.cpp -o alloc$o; run ./alloc$o > alloc$o.log 2>&1
         "$cc" $o -w -std=c++23 --host-callable function.cpp -o function$o; run ./function$o > function$o.log 2>&1
+        "$cc" $o -w -std=c++23 --host-callable once.cpp -o once$o; run ./once$o > once$o.log 2>&1
     ) &
 done
 wait
@@ -106,6 +138,7 @@ for o in -O0 -O2 -O3; do
     check "$o vector" "$(cat vector$o.log)" "$(cat want)"
     check "$o alloc" "$(cat alloc$o.log)" "780 0"
     check "$o function" "$(cat function$o.log)" $'40 1 0\n21 1 0'
+    check "$o once" "$(cat once$o.log)" $'5 1\n3 3 0 1 4\n2 0 2\n1 1\n4 19'
 done
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]

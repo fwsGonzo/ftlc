@@ -1930,10 +1930,18 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
         }
         return lvalue_comma(comma(comma(set, cast(r, void_type)), last_elem(pv)));
     }
-    if (name == "size") return un(ExprKind::Cast, ulong_type, vec_size(v));
+    // (--host-callable: these read two fields of the vector, which may be a call's result: evaluate it once.)
+    auto bound = [&](auto&& use) {
+        Expr* pre = nullptr;
+        Expr* o = host_callable && fn_ && !unevaluated() ? str_bind(v, &pre) : v;
+        return comma(pre, use(o));
+    };
+    if (name == "size") return bound([&](Expr* o) { return un(ExprKind::Cast, ulong_type, vec_size(o)); });
     if (name == "empty")
-        return bin(ExprKind::Eq, cmp_type(), vec_word(v, HookId::vec_size),
-                   host_callable ? member(v, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type));
+        return bound([&](Expr* o) {
+            return bin(ExprKind::Eq, cmp_type(), vec_word(o, HookId::vec_size),
+                       host_callable ? member(o, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type));
+        });
     if (name == "emplace_back" && et->is_class() && cxx()
         && !(args.size() == 1 && args[0]->ty->is_class() && args[0]->ty->sd == et->sd)) {
         return vec_append(
@@ -1999,8 +2007,10 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     if (name == "pop_back")
         return cast(compound_assign(ExprKind::Sub, vec_word(v, HookId::vec_size), one, loc), void_type);
     if (name == "clear")
-        return cast(assign(vec_word(v, HookId::vec_size),
-                           host_callable ? member(v, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type)), void_type);
+        return bound([&](Expr* o) {
+            return cast(assign(vec_word(o, HookId::vec_size),
+                               host_callable ? member(o, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type)), void_type);
+        });
     if (name == "back") {
         Expr* pre;
         Expr* o = once_lvalue(v, &pre);
@@ -2024,7 +2034,7 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
         return binary(ExprKind::Add, iter_data(), int_lit(0, long_type, loc), loc);
     if (name == "end") return vec_end(v, loc);
     if (Expr* d = name == "data" ? vec_data(v) : nullptr) return un(ExprKind::Cast, d->ty, d);
-    if (name == "capacity") return un(ExprKind::Cast, ulong_type, vec_count(v, HookId::vec_cap));
+    if (name == "capacity") return bound([&](Expr* o) { return un(ExprKind::Cast, ulong_type, vec_count(o, HookId::vec_cap)); });
     if (name == "swap" && args.size() == 2 && et->kind == TypeKind::Bool)
         return bool_elem_swap(args[0], args[1], et, loc);
     if (name == "swap") return swap_bits(v, arg_at(args, 0), v->ty, loc);
