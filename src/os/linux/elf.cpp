@@ -151,7 +151,12 @@ struct SymbolData {
             else if (u16 n = named_at(addr)) sec = n;
             syms.push_back({g.name, 1, sec, addr, g.size});
         }
-        for (const auto& ns : m.host_data) syms.push_back({ns.name, 1, ShData, (*sd.glob_addr)[ns.global] + ns.offset, ns.size});
+        for (const auto& ns : m.host_data) {
+            u64 addr = (*sd.glob_addr)[ns.global] + ns.offset;
+            u16 sec = named_at(addr);
+            if (!sec) sec = addr - sd.ro_addr < sd.ro_size ? ShRodata : addr - sd.relro_addr < sd.relro_size ? ShRelro : m.globals[ns.global].zero ? ShBss : ShData;
+            syms.push_back({ns.name, 1, sec, addr, ns.size});
+        }
         for (const auto& ns : m.named_syms) {
             if (ns.global < 0 || usize(ns.global) >= m.globals.size() || !(*sd.glob_live)[usize(ns.global)]) continue;
             u64 addr = (*sd.glob_addr)[ns.global] + u64(ns.offset);

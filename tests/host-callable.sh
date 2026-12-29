@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: tests/host-callable.sh <ftlc for riscv64-rva23-linux>: with --host-callable, an emulator that hosts the program
-# reads its std::vectors as libstdc++'s and calls its function pointers. Needs qemu-riscv64.
+# reads its std::vectors as libstdc++'s and calls its function pointers. Needs qemu-riscv64 and readelf.
 set -u
 cc=$(realpath "$1") || exit 2
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -125,12 +125,27 @@ int main() {
     printf("%zu %d\n", n, calls);
 }
 C
+# The host finds data by its symbol, and tools that rewrite the file by the symbol's section.
+section_of() {
+    local n; n=$(readelf -sW "$1" | awk -v n="$2" '$8 == n { print $7 }')
+    readelf -SW "$1" | sed -n "s/^ *\[ *$n\] \([^ ]*\).*/\1/p"
+}
+cat > data.cpp <<'C'
+extern "C" {
+__attribute__((used, retain)) extern const unsigned constant = 3;
+__attribute__((used, retain)) unsigned variable = 4;
+__attribute__((used, retain)) unsigned zero = 0;
+}
+int main() { return constant + variable + zero - 7; }
+C
 for o in -O0 -O2 -O3; do
     (
         "$cc" $o -w -std=c++23 --host-callable vector.cpp -o vector$o; run ./vector$o > vector$o.log 2>&1
         "$cc" $o -w -std=c++23 --host-callable -mno-rvv alloc.cpp -o alloc$o; run ./alloc$o > alloc$o.log 2>&1
         "$cc" $o -w -std=c++23 --host-callable function.cpp -o function$o; run ./function$o > function$o.log 2>&1
         "$cc" $o -w -std=c++23 --host-callable once.cpp -o once$o; run ./once$o > once$o.log 2>&1
+        "$cc" $o -w --host-callable -Wl,--undefined=constant,--undefined=variable,--undefined=zero data.cpp -o data$o
+        for n in constant variable zero; do echo "$n $(section_of data$o $n)"; done > data$o.log 2>&1
     ) &
 done
 wait
@@ -139,6 +154,7 @@ for o in -O0 -O2 -O3; do
     check "$o alloc" "$(cat alloc$o.log)" "780 0"
     check "$o function" "$(cat function$o.log)" $'40 1 0\n21 1 0'
     check "$o once" "$(cat once$o.log)" $'5 1\n3 3 0 1 4\n2 0 2\n1 1\n4 19'
+    check "$o data" "$(cat data$o.log)" $'constant .rodata\nvariable .data\nzero .bss'
 done
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
