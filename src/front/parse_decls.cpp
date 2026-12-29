@@ -2899,8 +2899,12 @@ bool Parser::later_arg_is_cast(usize k) {
 }
 
 bool Parser::first_arg_is_member_value(usize k) {
-    if (!cxx() || peek(k).kind != Tok::Ident || peek(k + 1).kind != Tok::Lt) return false;
-    const Entry* e = lookup(peek(k).sym);
+    if (!cxx()) return false;
+    usize id;
+    int q = qual_chain(k, &id);
+    usize name = past_qualifier_ids(pos_ + id) - pos_;   // (past id: a template of a class)
+    if (peek(name).kind != Tok::Ident || peek(name + 1).kind != Tok::Lt) return false;
+    const Entry* e = q == qual_none ? lookup(peek(id).sym) : lookup_q(q, peek(id).sym);
     if (!e || !(e->kind == EntryKind::Template ? static_cast<TemplateDef*>(e->p)->is_class
                                                 : e->kind == EntryKind::Type && static_cast<Type*>(e->p)->is_class()))
         return false;
