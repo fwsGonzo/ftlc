@@ -30,6 +30,23 @@ compiler with GCC 14 or later: `g++ -std=c++23 -O0 -w -Isrc -Ibuild/gen src/unit
 
 `src/jit/build.sh build/stage2` then writes `build/ftlc-jit.img`, the compiler to load into a program ([JIT](jit.md)).
 
+## With Clang
+
+ftlc built by Clang with a profile is faster than ftlc built by itself. On x86-64 Linux, with Clang 18 or later:
+
+```sh
+src/tools/linux_clang.sh build/clang build/ftlc   # writes build/clang/ftlc
+```
+
+The arguments are a directory for the build and the `ftlc` to start from. The script builds ftlc as above, builds it with
+Clang with counters in it, compiles the programs of `src/tools/train` and ftlc itself with that, and builds the final one
+with the counts. Without the profile, Clang's build is the slower one for some programs.
+
+- The result is for the CPU it was built on. `MARCH=x86-64-v3` makes one for other machines; `CLANG` names the compiler.
+- It can write other bytes than `build/stage2` for the same program, with instructions in another order: ftlc evaluates
+  the arguments of a call from the right, Clang from the left. So the script has it compile ftlc, and that ftlc must
+  write the bytes of `build/stage2`.
+
 ## Other targets
 
 Targets: `x64-linux`, `a64-linux`, `riscv64-rva23-linux`, `a64-macos`, `x64-windows`, `wasm64-wasi`,
