@@ -1854,11 +1854,14 @@ bool Parser::tuple_like(Type* t, u8 cv) {
     if (!t->is_struct() || lib_tuple_like(t)) return false;
     TemplateDef* td = named_template("tuple_size");
     if (!td) return false;
+    auto complete = [&](Type* inst) {
+        complete_lazy(inst);  // it may only have been named, when its argument was not finished
+        return inst->is_struct() && inst->sd->complete;
+    };
     if (auto c = cv ? td->class_inst.find(type_key(Types::qual(t, cv))) : td->class_inst.end();
-        c != td->class_inst.end() && c->second->is_struct() && c->second->sd->complete)
+        c != td->class_inst.end() && complete(c->second))
         return true;
-    auto it = td->class_inst.find(type_key(t));
-    if (it != td->class_inst.end()) return it->second->is_struct() && it->second->sd->complete;
+    if (auto it = td->class_inst.find(type_key(t)); it != td->class_inst.end()) return complete(it->second);
     for (TemplateDef* ps : td->partials) {
         Vec<TArg> out;
         if (match_partial(td, ps, {{t, 0}}, out)) return true;
@@ -2285,8 +2288,7 @@ Stmt* Parser::local_decl() {
         if (ds.is_typedef) {
             if (Expr* pre = freeze_vla_bounds(ty, dloc))
                 group->list().push_back(expr_stmt(pre, dloc));
-            if (cxx() && ds.align > ty->align && ty->kind != TypeKind::Void && ty->kind != TypeKind::Func)
-                ty = aligned_type(ty, ds.align);
+            ty = aligned_typedef(ty, ds.align);
             declare(name, EntryKind::Type, typedef_type(ty), c_const ? Entry::c_const_typedef : c_typedef_value(ty), dloc);
         } else if (ty->kind == TypeKind::Func) {
             if (!cxx() && is(Tok::LBrace)) fatal_unsupported(dloc, Unsupported::nested_functions);

@@ -141,6 +141,7 @@ struct Field {
     bool variant : 1 = false, in_union : 1 = false, uses_this : 1 = false, is_mutable : 1 = false;
     bool is_volatile : 1 = false, is_const : 1 = false, zero_size : 1 = false, no_unique : 1 = false;
     bool init_throws : 1 = false;
+    bool init_waits : 1 = false;  // for a class that was not finished: init_throws is not known yet
     u16 packed_align = 0;
     Type* ty = nullptr;
     Expr* init = nullptr;
@@ -483,6 +484,7 @@ struct Var {
         const struct Field* bf = nullptr;
         Type* sb_decl_ty = nullptr;
         Var* dtor_flag = nullptr;
+        const struct LateStatic* late = nullptr;  // a static member whose initializer has not been read yet
         Vec<u8> data;
         Vec<Reloc> relocs;
         u32 reloc_count = 0;
@@ -495,6 +497,10 @@ struct Var {
     const struct Field* bf() const { return rare.get().bf; }
     Type* sb_decl_ty() const { return rare.get().sb_decl_ty; }
     Var* dtor_flag() const { return rare.get().dtor_flag; }
+    const struct LateStatic* late() const { return rare.get().late; }
+    void set_late(const struct LateStatic* l) {
+        if (l || late()) rare.own().late = l;
+    }
     const Vec<u8>& cdata() const { return rare.get().data; }
     const Vec<Reloc>& crelocs() const { return rare.get().relocs; }
     const Vec<u8>& data() const { return cdata(); }

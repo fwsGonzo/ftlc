@@ -4185,6 +4185,7 @@ Expr* Parser::primary_full() {
             return concept_id_expr(loc);
         }
     }
+    if (!range_names_.empty() && qns >= 0 && range_member_rename(u32(qns))) qns = qual_none;
     if (cxx() && !plain && peek().kind == Tok::Ident
         && (is_ident(S_views) || is_ident(S_ranges)
             || (!range_aliases_.empty() && range_aliases_.contains(peek().sym)))
@@ -4474,7 +4475,8 @@ Expr* Parser::primary_full() {
         if (using_std_) return true;
         const Entry* l = lookup_q(qual_std, id.sym);
         return l && l->rt
-            && (l->kind == EntryKind::Func ? static_cast<Func*>(l->p)->c_runtime : rt_plain(l) || name == "abs");
+            && (l->kind == EntryKind::Func ? static_cast<Func*>(l->p)->c_runtime
+                                           : (l->kind == EntryKind::Template && rt_plain(l)) || name == "abs");
     };
     auto hidden_friends = [&](const Entry* x) {
         if (x->kind != EntryKind::Func || !using_std_) return false;

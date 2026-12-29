@@ -10,7 +10,11 @@ int feraiseexcept(int e);
 #define __FTL_SF_INF 0x7fff000000000000UL
 #define __FTL_SF_QUIET 0x0000800000000000UL
 #define __FTL_SF_FRAC 0x0000ffffffffffffUL
+#if defined(__riscv)
+#define __FTL_SF_TIES_AWAY 4  // its rounding mode with that meaning; 1 is __FTL_FE_TOWARDZERO there
+#else
 #define __FTL_SF_TIES_AWAY 1
+#endif
 #if defined(__x86_64__)
 #define __FTL_SF_NAN (__FTL_SF_SIGN | __FTL_SF_INF | __FTL_SF_QUIET)
 #else

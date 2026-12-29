@@ -45,6 +45,22 @@ inline StringView last_name(StringView n) {
 }
 constexpr int qual_none = -1, qual_std = -2;
 
+struct StaticInit {
+    u32 name;
+    bool is_constexpr, is_const, is_inline;
+    bool dyn;   // may be done when the program starts
+    bool lazy;  // of a class template's instance: only if something uses the member
+};
+// A constexpr static data member of a class template's instance whose initializer names a class that is not finished, such as
+// the one that is derived from this one. It is read when something needs the value.
+struct LateStatic {
+    Type* cls;
+    usize pos;
+    Func* init;  // the start-up code at that place, not that of a thread_local variable which needs the value
+    u32 ns;
+    StaticInit how;
+};
+
 template <class T>
 struct [[nodiscard]] Override {
     static_assert(sizeof(T) <= sizeof(u64) && std::is_trivially_copyable_v<T>);
@@ -511,6 +527,15 @@ struct TokenCursor {
     mutable usize peek_lim_ = 0;
 };
 
+// Whose private members a template may name in its own declaration: its arguments, constraints and signature. That
+// depends on the template's class (cur_class_) and on who befriends it (name), not on the code that asks for it, which
+// fn_, body_class_ and friend_class_ still belong to.
+struct DeclRights {
+    Func* asker = nullptr;  // fn_ there
+    u32 name = 0;
+    bool on = false;
+    bool instances = false;  // those of another instance of the class as well, where Clang allows it
+};
 struct ParseState {
     usize pos_ = 0;
     Func* fn_ = nullptr;
@@ -536,6 +561,7 @@ struct ParseState {
     const ContractScope* contract_ = nullptr;
     PostExit* post_exit_ = nullptr;
     usize last_contracts_ = 0;
+    DeclRights decl_rights_;
 };
 
 struct SoftState {
@@ -716,7 +742,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool block_defaults_out_ = false;
     Vec<Pair<u32, const char*>> range_usings_;
     struct RangeName {
-        u32 depth, sym, mapped, ns, call;
+        u32 depth, sym, mapped, ns;
+        u32 call;  // instead of mapped where it is called: that can be an object that stands for the function
     };
     u32 ranges_callee(u32 sym, u32 mapped);
     Vec<RangeName> range_names_;
@@ -1188,7 +1215,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     static Type* enclosing_instance(Type* c, Vec<u32>* path);
     static const ThinVec<PlainPair<u32, TArg>>& instance_bindings(Type* c);
     usize decl_qual_at(usize k, u32 cname, usize* start = nullptr) const;
-    bool member_path_written(usize k, u32 cname, const Vec<u32>& path, u32 name);
+    static bool names_nested(Type*& c, u32 n, u32 written);
+    bool member_path_written(usize k, u32 cname, const Vec<u32>& path, u32 name, Type* inst);
     bool member_class_member_def(usize k, u32 cname, u32 name);
     bool static_def_for(const TemplateDef* m, Type* inst);
     const void* replaced_class_ = nullptr;
@@ -1212,6 +1240,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     UnorderedMap<Type*, Pair<Type*, TemplateDef*>> nested_pending_;
     UnorderedMap<usize, TemplateDef*> nested_inline_defs_;
     bool defer_nested_body(Type* st, u32 name, bool packed);
+    UnorderedMap<usize, TemplateDef*> member_class_defs_;
+    bool member_class_waits(Type* st, u32 name);
     bool lazy_member_skip(StructDef* sd);
     struct LazySkip {
         u32 name = 0;
@@ -1435,9 +1465,35 @@ class Parser : TokenCursor, ParseState, SoftState {
     using QualSelf = Pair<Expr*, Expr*>;
     QualSelf qual_self_{};
     UnorderedSet<const Expr*> qual_prvalue_;
+    // null as long as this lives. Most of the time it already is.
+    template <class T>
+    struct Without {
+        Optional<Override<T*>> set;
+        explicit Without(T*& p) {
+            if (p) [[unlikely]] set.emplace(p, nullptr);
+        }
+    };
+    struct TemplateRights {
+        DeclRights& slot;
+        DeclRights old;  // a failed attempt gets it back from its SavedState
+        Without<Type> friends;
+        explicit TemplateRights(Parser& p, u32 name = 0, bool instances = false)
+            : slot(p.decl_rights_), old(exchange(slot, {p.fn_, name, true, instances})), friends(p.friend_class_) {}
+        ~TemplateRights() { slot = old; }
+        TemplateRights(const TemplateRights&) = delete;
+    };
+    bool in_template_decl() const {
+        auto outside = [&](const Func* f) { return !f || f == global_init_ || f == trailing_fn_ || f == decl_rights_.asker; };
+        return decl_rights_.on && (outside(fn_) || (fn_ == requires_fn_ && outside(requires_ctx_)));
+    }
     Expr* this_object(SrcLoc loc);
     void keep_operand_matches(const Vec<Func*>& cands, usize from, const Vec<Expr*>& operands, Vec<Func*>& out);
     Expr* field_init(const Field& f, Type* cls = nullptr);
+    void check_field_init(Field& f, Type* cls, bool report);
+    bool init_may_throw(Field& f, Type* cls) {
+        if (f.init_waits) [[unlikely]] f.init_waits = false, check_field_init(f, cls, false);
+        return f.init_throws || (f.init && !no_throw(f.init));
+    }
     Expr* field_init_on(const Field& f, Type* cls, Expr* obj, Expr*& seq, SrcLoc loc);
     Func* synthesized_ctor(Type* cls, Type* fty, Vec<Var*>& params);
     Type* guide_type(TemplateDef* g, const Vec<TArg>& bound, bool params = false);
@@ -1753,6 +1809,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     String fn_display_name(const Func* f);
     Expr* virtual_call(Func* f, Vec<Expr*>& args, SrcLoc loc);
     Type* aligned_type(Type* base, u32 align);
+    Type* aligned_typedef(Type* ty, u32 align);
     void flex_storage(Var* g, Type* ty, Expr* init);
     static Type* base_named(Type* b, u32 name);
     Expr* conversion_call(Func* f, Expr* obj, SrcLoc loc);
@@ -1877,10 +1934,15 @@ class Parser : TokenCursor, ParseState, SoftState {
         const TemplateDef* def = nullptr;
     };
     Vec<DeferredStaticInit> deferred_static_inits_;
+    void static_member_value(Var* g, Type* ft, Expr* init, const StaticInit& how);
+    bool reads_var(Expr* e, const Var* g, bool deref);
+    void read_late_static(Var* g);
+    void late_static_value(Var* g, const LateStatic& l);
     Vec<StructDef*> basing_;
     StructDef* defining_argument(const StructDef* sd) const;
     void flush_static_inits(StructDef* owner);
     bool run_static_inits();
+    void read_array_bound(const Var* g);
     bool use_crtp_members();
     Vec<StructDef*> defining_;
     Vec<StructDef*> instantiating_;
@@ -2016,6 +2078,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool check_constraints_uncached(TemplateDef* td, const Vec<TArg>& args, DeduceWhy* why);
     bool sat_memo_key(const Vec<TArg>& args, String& key);
     static bool incomplete_class_in(const Type* t, int depth);
+    StructDef* unfinished_class(const Type* t, bool named = false, int depth = 1) const;
+    bool asks_unfinished(usize from, usize end, bool pointers = true, bool named = false) const;
     bool deduce_impl(TemplateDef* td, Vec<Expr*>& args, Vec<TArg>& out, DeduceWhy* why, const CtadFixed* fixed = nullptr);
     bool never_deduces(Type* pat, const Vec<Expr*>& args, bool pack_param);
     bool class_arg_mismatch(TemplateDef* td, const Vec<Expr*>& args);
@@ -3778,7 +3842,10 @@ class Parser : TokenCursor, ParseState, SoftState {
         bool methods;
     };
     Vec<LateNx> late_nx_;
-    bool nx_defer_ok_ = false;
+    // What is asked now has another answer when the classes that are being defined are finished: a concept does not keep it.
+    bool early_look_ = false;
+    enum class NxWait : u8 { No, Yes, Unfinished };  // Unfinished: only if it asks about a class that is being defined
+    NxWait nx_defer_ok_ = NxWait::No;
     bool no_rewrite_ = false;
     usize nx_defer_at_ = 0;
     Type* nx_defer_ty_ = nullptr;
@@ -3923,6 +3990,8 @@ class Parser : TokenCursor, ParseState, SoftState {
     bool std_child_ns(u32 ns) const;
     u32 ranges_name(usize k, usize* len) const;
     [[gnu::noinline]] void range_using_rename();
+    [[gnu::noinline]] bool range_member_rename(u32 ns);
+    void rename_range(const RangeName& r);
     bool ranges_rename();
     Token gt_tok_{};
     Type* declared_array(Type* base, i64 n);

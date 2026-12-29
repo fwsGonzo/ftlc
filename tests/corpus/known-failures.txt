@@ -25,7 +25,6 @@ cxx/constants_captured.cpp: other output
 cxx/const_prvalues.cpp: other output
 cxx/coroutine_statements.cpp: other output
 cxx/lib-guides.cpp: dereferencing 'void*'
-cxx/lib-names.cpp: use of undeclared identifier 'sort'
 cxx/lib-stdfloat.cpp: static assertion failed
 cxx/ordering_with_alias_of_trait.cpp: no type named 'value_type' in 'buf<char>'
 cxx/template_template_redeclared.cpp: call to 'get' is ambiguous
