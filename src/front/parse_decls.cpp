@@ -6096,6 +6096,19 @@ void Parser::top_level() {
                         g->referenced = true;
                         if (g->late()) read_late_static(g);
                     }
+                // Its member classes are made too, with the static members that run code when the program starts.
+                auto members = [&](auto& self, Type* c) -> void {
+                    for (auto& [sym, n] : c->sd->nested) {
+                        if (!n->is_struct() || !n->sd || n->sd->outer != c) continue;
+                        complete_lazy(n);
+                        for (auto& [s, g] : n->sd->statics) {
+                            g->referenced = true;
+                            if (g->late()) read_late_static(g);
+                        }
+                        self(self, n);
+                    }
+                };
+                if (t->is_struct() && t->sd && t->sd->tmpl && !t->sd->tmpl->runtime) members(members, t);
                 auto make = [&](auto& self, Type* c) -> void {
                     complete_lazy(c);
                     for (Func* m : c->sd->methods) {
