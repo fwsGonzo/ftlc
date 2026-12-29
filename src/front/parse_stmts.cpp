@@ -1394,7 +1394,7 @@ void Parser::replace_library_by_asm() {
             found.push_back({f, sym});
     for (auto [f, sym] : found) {
         f->body = asm_function_body(f, sym);
-        f->user_def = true, f->lazy = false;
+        f->user_def = true, f->lazy = nullptr;
         user_malloc_ |= interner().name(sym) == "malloc";
     }
 }
