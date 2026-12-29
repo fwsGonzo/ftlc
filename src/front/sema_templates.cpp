@@ -3181,6 +3181,7 @@ void Parser::type_key_to(Type* t, String& k) {
                     sd->key_name = sd->name, sd->key_ns = sd->ns;
                 }
                 k += sd->key_text;
+                if (sd->other_file) k += '@', k += 'f', k += std::to_string(sd->other_file);
             }
             static const u32 anon_sym = interner().intern("__anon_struct");
             if (t->sd->name == anon_sym) append_key_id(k, t->sd);

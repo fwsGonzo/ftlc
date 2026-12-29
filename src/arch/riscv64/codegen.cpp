@@ -2072,6 +2072,15 @@ void Executable::write(const char* path) {
         near.clear();
         group = text.size();
     };
+    if (host_callable) {
+        while (text.size() < usize(8 * first_fn)) for (u32 w = ebreak(), k = 0; k < 4; ++k) text.push_back(u8(w >> 8 * k));
+        for (IR::Function* f : m.fn_entries) {
+            link.relocs.push_back({u32(text.size()), RelocKind::RvCall, false, -1, 0, f});
+            for (u32 w : {auipc(S3, 0), jalr(ZR, S3)})
+                for (int k = 0; k < 4; ++k) text.push_back(u8(w >> 8 * k));
+        }
+        group = link.entry = u32(text.size());
+    }
     add(s_->entry, nullptr);
     for (IR::Function* f : m.funcs) {
         Unique<FuncCode> fc(static_cast<FuncCode*>(f->code));

@@ -248,6 +248,7 @@ enum SpecialMemberBit : u8 { SmCopyCtor = 1, SmCopyAssign = 2, SmMoveCtor = 4, S
 
 struct StructDef {
     u32 local_id = 0;
+    u32 other_file = 0;   // (numbers the classes that a file names like another file's, but defines differently)
     u32 name;
     u32 ctor_name = 0;
     u32 linkage_name = 0;
@@ -477,6 +478,8 @@ struct Var {
         i32 string_index;
         Var* target = nullptr;
         i64 addend = 0;
+        static constexpr i32 four_bytes = -2;   // string_index of a target's address in assembly's .long
+        bool half() const { return target && string_index == four_bytes; }
     };
     struct Rare {
         struct Func* cleanup = nullptr;
@@ -814,7 +817,13 @@ struct Program {
     Func* main = nullptr;
     Vec<Func*> roots;
     UnorderedMap<const Func*, Array<u32, 3>> host_names;
-    Vec<Pair<Func*, u32>> jit_exports;
+    Vec<Pair<Func*, u32>> jit_exports;       // (and what the host of --host-callable calls by name)
+    struct HostData {
+        u32 name;
+        Var* var;
+        i64 offset;
+    };
+    Vec<HostData> host_data;                 // the objects it finds by name
     Vec<Func*> fn_by_id;                     // of a program whose function pointers other code calls
     UnorderedSet<const Func*> by_address;    // Parser::call_by_address
     Func *jit_landed = nullptr, *jit_address = nullptr, *jit_fini = nullptr;

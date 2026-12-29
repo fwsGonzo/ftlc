@@ -611,7 +611,9 @@ const Entry* Parser::lookup_q(int q, u32 sym) const {
         if (e && e->depth == 0 && !e->rt && !e->in_std && !in_runtime()) {
             if (e->kind == EntryKind::Func)
                 for (const Func* f = static_cast<const Func*>(e->p); f; f = f->next_overload)
-                    if (f->runtime) return e;
+                    // (A C function of the program's that replaces the library's is std's too.)
+                    if (f->runtime || (f->extern_c && !f->ns && const_cast<Parser*>(this)->runtime_func(interner().name(sym))))
+                        return e;
             return nullptr;
         }
         return e;
@@ -780,8 +782,10 @@ again:
         take_unseen = true, left_out = false;
         goto again;
     }
-    if (!skip && sym < ns_dup_syms_.size() && ns_dup_syms_[sym] && best && best->kind == EntryKind::Namespace
-        && !best->rt && (nss_[best->value].declared_at > pos_ || (view_filter_ && ns_view_hides(u64(best->value)))))
+    // (A namespace of another file's hides none of this one's names.)
+    if (!skip && st.size() > 1 && best && best->kind == EntryKind::Namespace && !best->rt
+        && ((sym < ns_dup_syms_.size() && ns_dup_syms_[sym] && nss_[best->value].declared_at > pos_)
+            || (view_filter_ && ns_view_hides(u64(best->value)))))
         if (const Entry* other = lookup_ns(st, sym, nullptr, best)) return other;
     return best;
 }

@@ -494,6 +494,7 @@ void fold_unwritten_globals(Module& m) {
         for (const Global::Reloc& r : g.relocs)
             if (r.global_index >= 0 && usize(r.global_index) < n)
                 written[r.global_index] = taken[r.global_index] = 1;
+    for (const auto& s : m.host_data) written[s.global] = taken[s.global] = 1;
     for (const Function* f : m.funcs) {
         for (u32 g : f->global_uses.escaped) written[g] = 1;
         for (u32 g : f->global_uses.taken_in) taken[g] = 1;

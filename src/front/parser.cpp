@@ -89,6 +89,7 @@ Program Parser::parse_units() {
                 while (r->link) r = r->link;
                 if (!r->body) f->link = nullptr, r->link = f;
             }
+    if (!asm_files_.empty()) replace_library_by_asm();
     if (user_malloc_ && runtime_func("__ftl_um_all"))
         for (auto [from, to] : {Pair<const char*, const char*>{"alloc", "alloc"}, {"node_take", "alloc"},
                  {"node_alloc", "alloc"}, {"node_free", "node_free"}, {"", "calloc"}, {"alloc_exc", "alloc_exc"},
@@ -98,6 +99,7 @@ Program Parser::parse_units() {
                 Func* r = runtime_func(*from ? um.substr(0, 6) + from : String(to)))
                 if (!r->link && !r->user_def) r->link = rt(um + to);
     if (!asm_files_.empty()) define_asm_functions();
+    find_host_symbols();
     if (!vtmpl_pending_.empty()) define_pending_var_templates();
     for (Var* g : explicit_vtmpls_)
         if (auto it = find(prog_.globals, g); it != prog_.globals.end())
@@ -110,6 +112,7 @@ Program Parser::parse_units() {
     }
     if (native_object)
         for (Func* f : {rt("__ftl_native_start"), prog_.native_no_fn = rt("__ftl_native_no_fn")}) prog_.roots.push_back(f);
+    if (host_callable) prog_.roots.push_back(prog_.native_no_fn = rt("__ftl_native_no_fn"));
     if (!target_start_hook.empty() && runtime_func(target_start_hook))
         prog_.roots.push_back(rt(target_start_hook));
     if (profiling)
@@ -166,7 +169,7 @@ Program Parser::parse_units() {
             drain_lazy();
         }
         if (jit_image) jit_exceptions();
-        if (native_object) native_exceptions();
+        if (fn_slots()) native_exceptions();
         finish_exceptions();
     }
     exc_current_body();
@@ -301,10 +304,10 @@ Program Parser::parse_units() {
     prog_.vec_grow[1] = hook(HookId::rt_vec_grow);
     if (view_on_) prog_.view = build_view();
     prog_.fn_ids = first_func_id + i64(func_by_id_.size()) - 1;
-    if (native_object) {
-        if (fn_pointer(prog_.fn_ids + 1) > native_fns_end)
-            fatal("--native-object: the program takes the address of more than {} functions",
-                  fn_number(native_fns_end) - first_func_id);
+    if (fn_slots()) {
+        if (fn_pointer(prog_.fn_ids + 1) > fn_slots_end())
+            fatal("{}: the program takes the address of more than {} functions",
+                  host_callable ? "--host-callable" : "--native-object", fn_number(fn_slots_end()) - first_func_id);
         prog_.fn_by_id = func_by_id_;
         for (Func* f : func_by_id_) {
             bool c_name = f->extern_c || f->c_linkage == 1 || !(cxx() || unit_langs_);
@@ -479,6 +482,7 @@ static void host_name_attr(const LexResult& lx, usize i, StringView a, u32* host
     if (i + 2 < t.size() && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::StrLit)
         for (int k = 0; k < 3; ++k)
             if (a == host_name_attrs[k]) host[k] = interner().intern(lx.strings[t[i + 2].str]) + 1;
+    if (host_callable && attr_plain_name(a) == "used") host[2] = interner().intern("") + 1;
 }
 static u16 fn_attr_bit(StringView n) {
     n = attr_plain_name(n);
@@ -1173,7 +1177,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     if (a == "strub") fatal_unsupported(t[i].loc(), Unsupported::strub);
                     if (i + 2 < t.size() && t[i + 2].kind == Tok::StrLit && (a == "alias" || a == "section"))
                         (a == "alias" ? alias_of : section) = interner().intern(lx.strings[t[i + 2].str]) + 1;
-                    if (target_has_host_names || native_object) host_name_attr(lx, i, a, host);
+                    if (target_has_host_names || fn_slots()) host_name_attr(lx, i, a, host);
                     if (a == "init_priority" && i + 3 < t.size()
                         && t[i + 1].kind == Tok::LParen && t[i + 2].kind == Tok::IntLit && t[i + 3].kind == Tok::RParen) {
                         check_init_priority(t[i + 2]);
@@ -1494,7 +1498,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                     } else {
                         fattrs |= fn_attr_bit(a);
                         if (is_noreturn_attr(a)) fattrs |= FnAttr::NoReturn;
-                        if (target_has_host_names || native_object)
+                        if (target_has_host_names || fn_slots())
                             if (!(w > from && t[w - 1].kind == Tok::RParen)) host_name_attr(lx, k, a, host);
                     }
                 }

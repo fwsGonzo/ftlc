@@ -87,7 +87,7 @@ bool promote_vector_buffers(Function& f) {
                 if (h == a && offset_of(u) > 0) continue;
                 if (u->op == Op::Load && u->ops[0] == h) {
                     if (u->mem != Ty::I64) ok = false;
-                    else if (off == 0) data.push_back(u);
+                    else if (off == 0 || host_callable) data.push_back(u);   // (--host-callable: all three are pointers)
                 } else if (u->op == Op::Store && u->ops[0] == h && u->ops[1] != h) {
                     i64 w = ty_size(u->mem);
                     if (!ends_by(off, w, 24)) ok = false;
@@ -148,7 +148,10 @@ bool promote_vector_buffers(Function& f) {
                 bool derived = false;
                 switch (u->op) {
                     case Op::Load: ok = u->ops[0] == d; break;
-                    case Op::Store: ok = u->ops[0] == d && u->ops[1] != d; break;
+                    case Op::Store:
+                        ok = (u->ops[0] == d && u->ops[1] != d)
+                            || (host_callable && u->ops[1] == d && u->ops[0] != d && offset_of(u->ops[0]) >= 8);
+                        break;
                     case Op::MemCopy: ok = u->ops.size() < 3 || u->ops[2] != d; break;
                     case Op::Add:
                     case Op::Phi:
@@ -185,7 +188,12 @@ bool promote_vector_buffers(Function& f) {
             i64 cap = g->ops[1]->imm, fill = g->ops[2]->imm * g->ops[3]->imm;
             replace(g, [&](IRBuilder& ib) {
                 ib.store(Ty::I64, a, buf);
-                ib.store(Ty::I64, ib.offset(a, 16), ib.constant(Ty::I64, cap));
+                if (host_callable) {
+                    ib.store(Ty::I64, ib.offset(a, 8), buf);
+                    ib.store(Ty::I64, ib.offset(a, 16), ib.offset(buf, cap * g->ops[3]->imm));
+                } else {
+                    ib.store(Ty::I64, ib.offset(a, 16), ib.constant(Ty::I64, cap));
+                }
                 Inst* zero = ib.constant(Ty::I64, 0);
                 for (i64 o = 0; o < fill; o += 8) ib.store(Ty::I64, ib.offset(buf, o), zero);
             });

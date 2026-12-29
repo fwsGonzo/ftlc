@@ -1320,6 +1320,23 @@ Stmt* Parser::asm_blob(
     return b;
 }
 
+// Whether e is (a part of) an object with static storage whose value is a constant.
+static bool names_constant_object(const Expr* e) {
+    for (int depth = 0; e && depth < 32; ++depth) {
+        switch (e->kind) {
+            case ExprKind::Var: return e->var->const_agg || (e->var->global && e->var->is_const);
+            case ExprKind::Member:
+            case ExprKind::Deref:
+            case ExprKind::AddrOf:
+            case ExprKind::Cast:
+            case ExprKind::Add: e = e->a; break;
+            case ExprKind::Call: e = e->cargs().empty() ? nullptr : e->cargs()[0]; break;
+            default: return false;
+        }
+    }
+    return false;
+}
+
 void Parser::define_asm_functions() {
     for (AsmFile& af : asm_files_) resolve_asm_symbols(af);
     UnorderedMap<const Func*, u32> symbol_of;
@@ -1346,17 +1363,86 @@ void Parser::define_asm_functions() {
                             n);
                     break;
                 }
-        constexpr bool riscv = arch_info.arch == Arch::Riscv64;
-        lx_.strings.emplace_back(riscv ? "\x6F\0\0\0" : "\xE9\0\0\0\0", riscv ? 4 : 5);
-        usize s = lx_.strings.size() - 1;
-        AsmFile& src = asm_files_[it->second.first];
-        prog_.asm_refs[i64(s)].push_back(
-            {src.host, nullptr, i64(it->second.second), riscv ? 0u : 1u, 'j'});
-        f->body = asm_defined_body(f, s);
-        if (!src.section.empty()) {
-            f->rare.own().asm_alias = src.host;
-            f->rare.own().asm_alias_off = u32(it->second.second);
+        f->body = asm_function_body(f, it->first);
+    }
+}
+
+// A jump to the label of a file-scope asm.
+Stmt* Parser::asm_function_body(Func* f, u32 sym) {
+    auto [file, at] = asm_funcs_.at(sym);
+    constexpr bool riscv = arch_info.arch == Arch::Riscv64;
+    lx_.strings.emplace_back(riscv ? "\x6F\0\0\0" : "\xE9\0\0\0\0", riscv ? 4 : 5);
+    usize s = lx_.strings.size() - 1;
+    AsmFile& src = asm_files_[file];
+    prog_.asm_refs[i64(s)].push_back({src.host, nullptr, i64(at), riscv ? 0u : 1u, 'j'});
+    if (!src.section.empty()) {
+        f->rare.own().asm_alias = src.host;
+        f->rare.own().asm_alias_off = u32(at);
+    }
+    return asm_defined_body(f, s);
+}
+
+// A C library function that the program's assembly defines takes the place of FTLC's.
+void Parser::replace_library_by_asm() {
+    Vec<Pair<Func*, u32>> found;
+    for (Func* f : prog_.funcs)
+        if (f->c_runtime && !f->user_def && !f->link && !f->ty->variadic && asm_funcs_.contains(f->name))
+            found.push_back({f, f->name});
+    for (const auto& [sym, at] : asm_funcs_)
+        if (Func* f = runtime_func(interner().name(sym)); f && f->c_runtime && !f->user_def && !f->ty->variadic
+            && none_of(found, [&](auto& x) { return x.first == f; }))
+            found.push_back({f, sym});
+    for (auto [f, sym] : found) {
+        f->body = asm_function_body(f, sym);
+        f->user_def = true, f->lazy = false;
+        user_malloc_ |= interner().name(sym) == "malloc";
+    }
+}
+
+void Parser::find_host_symbols() {
+    if (!host_callable) return;
+    auto add = [&](Func* f, u32 name) {
+        if (any_of(prog_.jit_exports, [&](auto& x) { return x.second == name; })) return;
+        prog_.jit_exports.push_back({f, name});
+        if (!contains(prog_.roots, f)) prog_.roots.push_back(f);
+    };
+    auto c_name = [&](const Func* f) { return f->extern_c || f->c_linkage == 1 || !(cxx() || unit_langs_); };
+    auto asm_name = [&](const Func* f) {
+        if (auto it = prog_.asm_names.find(f); it != prog_.asm_names.end()) return it->second;
+        StringView n = interner().name(f->name);
+        usize at = n.rfind("::");
+        return at == StringView::npos ? f->name : interner().intern(n.substr(at + 2));
+    };
+    for (Func* f : prog_.funcs)
+        if (auto it = prog_.host_names.find(f); it != prog_.host_names.end() && it->second[2]) {
+            Func* to = f;
+            while (to->link) to = to->link;
+            if (to->body && c_name(f) && !(f->attrs & FnAttr::Internal)) add(f, asm_name(f));
         }
+    prog_.host_names.clear();
+    if (!parse_setup.keep) return;
+    for (const String& n : *parse_setup.keep) {
+        u32 sym = interner().intern(n);
+        auto f = find_if(prog_.funcs, [&](const Func* x) {
+            return x->body && !x->lazy && !(x->attrs & FnAttr::Internal) && (c_name(x) || x->runtime) && asm_name(x) == sym;
+        });
+        if (f != prog_.funcs.end()) {
+            add(*f, sym);
+            continue;
+        }
+        if (asm_funcs_.contains(sym)) {
+            Func* w = internal_func(sym, void_type, {});
+            w->body = asm_function_body(w, sym);
+            add(w, sym);
+            continue;
+        }
+        Pair<Var*, usize> at{};
+        for (AsmFile& af : asm_files_)
+            if (auto d = af.data.find(n); d != af.data.end()) at = d->second;
+        if (const Entry* e = at.first ? nullptr : lookup(sym); e && e->kind == EntryKind::Var && static_cast<Var*>(e->p)->global)
+            at.first = static_cast<Var*>(e->p);
+        if (!at.first) fatal("-Wl,--undefined={}: the program does not define '{}'", n, n);
+        prog_.host_data.push_back({sym, at.first, i64(at.second)});
     }
 }
 
@@ -1374,6 +1460,8 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
         need_decl(sym);
         if (auto d = af.data.find(name); d != af.data.end())
             t.var = d->second.first, t.off = i64(d->second.second);
+        else if (auto u = asm_unit_data_.find(u64(af.unit) << 32 | sym); u != asm_unit_data_.end())
+            t.var = u->second.first, t.off = i64(u->second.second);
         else if (auto c = asm_funcs_.find(sym); c != asm_funcs_.end())
             t.fn = asm_files_[c->second.first].host, t.off = i64(c->second.second);
         else if (const Entry* e = lookup(sym); e && e->kind == EntryKind::Var && static_cast<Var*>(e->p)->global)
@@ -1448,10 +1536,11 @@ void Parser::resolve_asm_symbols(AsmFile& af) {
         Target t = target(d.sym);
         if (t.missing) continue;
         if (t.fn) fatal(at, "assembly: the address of code '{}' in data (FTLC function pointers are not code addresses)", d.sym);
-        if (d.width != 8)
+        // A RISC-V executable is below 2 GiB, unless it is position-independent.
+        if (d.width != 8 && (d.width != 4 || arch_info.arch != Arch::Riscv64))
             fatal(at, "assembly: the address of '%s' needs 8 bytes (.quad), not %d", d.sym.c_str(), d.width);
         check(t, 'q', d.sym);
-        d.in->relocs().push_back({u32(d.at), -1, t.var, t.off + d.addend});
+        d.in->relocs().push_back({u32(d.at), d.width == 4 ? Var::Reloc::four_bytes : -1, t.var, t.off + d.addend});
     }
 }
 
@@ -2937,6 +3026,9 @@ void Parser::finish_local(const LocalDeclarator& ld) {
             } else {
                 constexpr_failed(name, dloc);
             }
+        } else if (cxx() && !in_runtime() && !v->global && names_constant_object(init)
+                   && const_eval_into(v, d->expr, v->data())) {
+            v->const_agg = true;   // (a constant expression can read what it refers to)
         }
         group->list().push_back(d);
     } else if (cxx() && ty->is_class()) {

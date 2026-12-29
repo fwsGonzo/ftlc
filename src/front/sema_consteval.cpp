@@ -1966,8 +1966,12 @@ struct ConstEval {
         bool regrow = f->name == p->hook(HookId::rt_vec_regrow);
         if ((regrow || f->name == p->hook(HookId::rt_vec_reserve)) && v.size() == 3) {
             i64 data_off = p->vec_off(HookId::vec_data), cap_off = p->vec_off(HookId::vec_cap);
-            i64 cap = load(v[0] + cap_off, Types::long_type);
-            i64 cnt = load(v[0] + p->vec_off(HookId::vec_size), Types::long_type);
+            i64 cnt_off = p->vec_off(HookId::vec_size);
+            i64 cap = load(v[0] + cap_off, Types::long_type), cnt = load(v[0] + cnt_off, Types::long_type);
+            if (host_callable && ok && v[2] > 0) {
+                i64 at = load(v[0] + data_off, Types::char_ptr_type);
+                cap = (cap - at) / v[2], cnt = (cnt - at) / v[2];
+            }
             *out = 0;
             if (!ok || v[1] <= cap) return ok;
             i64 c = regrow ? v[1] : std::max(cnt * 2, v[1]);
@@ -1980,7 +1984,8 @@ struct ConstEval {
             if (op && cnt) copy(np, op, usize(cnt * v[2]));
             if (!free_block(op)) return false;
             store(v[0] + data_off, Types::char_ptr_type, np);
-            store(v[0] + cap_off, Types::long_type, c);
+            store(v[0] + cap_off, Types::long_type, host_callable ? np + bytes : c);
+            if (host_callable) store(v[0] + cnt_off, Types::long_type, np + cnt * v[2]);
             return ok;
         }
         if (k == NatFree) {
@@ -2402,7 +2407,8 @@ struct ConstEval {
         if (n == "operator new" || n == "operator delete") return !f->runtime;
         // A C library's function that the program declares itself is still the builtin.
         const auto& p = f->ty->params;
-        return !f->ns && ((n == "strlen" && p.size() == 1) || ((n == "memcmp" || n == "memchr") && p.size() == 3))
+        auto is = [&](InitList<StringView> names) { return any_of(names, [&](StringView x) { return x == n; }); };
+        return !f->ns && ((n == "strlen" && p.size() == 1) || (p.size() == 3 && is({"memcmp", "memchr", "memset", "memcpy", "memmove"})))
             && p[0]->kind == TypeKind::Ptr;
     }
     i64 call(Expr* e) {

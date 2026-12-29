@@ -3322,6 +3322,7 @@ class Parser : TokenCursor, ParseState, SoftState {
     UnorderedMap<Type*, usize> tu_tag_pos_;
     UnorderedMap<u32, TuTag> tu_prev_tags_;
     UnorderedSet<u32> tu_distinct_tags_;
+    u32 other_file_classes_ = 0;
     UnorderedMap<u32, Type*> tu_prev_typedefs_;
     UnorderedSet<u32> tu_distinct_typedefs_;
     UnorderedMap<u32, i64> tu_prev_consts_;
@@ -3472,6 +3473,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         Vec<u32> lines;
         bool indirect = false;
         bool own_labels = false;
+        u32 unit = 0;
         String section;
         UnorderedMap<String, Pair<Var*, usize>> data;
         struct DataRef {
@@ -3485,8 +3487,12 @@ class Parser : TokenCursor, ParseState, SoftState {
         Vec<DataRef> data_refs;
     };
     Vec<AsmFile> asm_files_;
+    UnorderedMap<u64, Pair<Var*, usize>> asm_unit_data_;   // (file << 32 | label: data labels of any asm in a file)
     UnorderedMap<u32, Pair<usize, usize>> asm_funcs_;
     void resolve_asm_symbols(AsmFile& af);
+    void replace_library_by_asm();
+    void find_host_symbols();
+    Stmt* asm_function_body(Func* f, u32 sym);
     Vec<Var*> asm_end_labels_;
     UnorderedSet<u32> asm_weak_;
     UnorderedSet<const Var*> asm_weak_vars_;
@@ -4899,7 +4905,20 @@ class Parser : TokenCursor, ParseState, SoftState {
         return d;
     }
     static bool vector_bool_element(const Expr* e);
-    Expr* vec_size(Expr* v) { return vec_word(v, HookId::vec_size); }
+    // (How many elements there are, or fit. --host-callable: the field is where they end, not a count.)
+    Expr* vec_count(Expr* v, HookId f) {
+        Expr* e = vec_word(v, f);
+        if (!host_callable) return e;
+        Expr* n = bin(ExprKind::Sub, long_type, cast(e, long_type), cast(member(v, vec_off(HookId::vec_data), long_type), long_type));
+        if (v->ty->base->size > 1) n = bin(ExprKind::Div, long_type, n, int_lit(i64(v->ty->base->size), long_type));
+        return cast(n, ulong_type);
+    }
+    Expr* vec_size(Expr* v) { return vec_count(v, HookId::vec_size); }
+    Expr* vec_end(Expr* v, SrcLoc loc) {
+        Expr* d = vec_data(v);
+        if (!host_callable) return binary(ExprKind::Add, d, vec_size(v), loc);
+        return cast(vec_word(v, HookId::vec_size), d->ty);
+    }
     Expr* vec_word(Expr* v, HookId f) {
         Expr* e = member(v, vec_off(f), ulong_type);
         e->ty = ulong_type;

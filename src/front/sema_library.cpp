@@ -1666,18 +1666,19 @@ Expr* Parser::vec_append(Expr* v, const Function<Expr*(Expr*)>& make_elem, SrcLo
         reloc->b = lib_call(
             HookId::lib_vec_reloc_copy,
             {var_ref(np, loc), member(vv(), vec_off(HookId::vec_data), ptr(et)),
-             member(vv(), vec_off(HookId::vec_size), long_type), var_ref(slot, loc)},
+             cast(vec_size(vv()), long_type), var_ref(slot, loc)},
             loc
         );
     else
         reloc->b =
-            call(reloc_helper(et), {var_ref(np, loc), member(vv(), vec_off(HookId::vec_data), ptr(et)), member(vv(), vec_off(HookId::vec_size), long_type)}, loc);
+            call(reloc_helper(et), {var_ref(np, loc), member(vv(), vec_off(HookId::vec_data), ptr(et)), cast(vec_size(vv()), long_type)}, loc);
     reloc->c = cast(int_lit(0, int_type), void_type);
     seq = comma(seq, reloc);
     seq = comma(
         seq,
         rt_call(
-            HookId::rt_vecx_finish, {cast(var_ref(pv, loc), ptr(void_type)), cast(var_ref(np, loc), ptr(void_type))},
+            HookId::rt_vecx_finish, {cast(var_ref(pv, loc), ptr(void_type)), cast(var_ref(np, loc), ptr(void_type)),
+             int_lit(et->size, long_type)},
             loc
         )
     );
@@ -1930,7 +1931,9 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
         return lvalue_comma(comma(comma(set, cast(r, void_type)), last_elem(pv)));
     }
     if (name == "size") return un(ExprKind::Cast, ulong_type, vec_size(v));
-    if (name == "empty") return bin(ExprKind::Eq, cmp_type(), vec_size(v), int_lit(0, ulong_type));
+    if (name == "empty")
+        return bin(ExprKind::Eq, cmp_type(), vec_word(v, HookId::vec_size),
+                   host_callable ? member(v, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type));
     if (name == "emplace_back" && et->is_class() && cxx()
         && !(args.size() == 1 && args[0]->ty->is_class() && args[0]->ty->sd == et->sd)) {
         return vec_append(
@@ -1983,18 +1986,21 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     }
     if (name == "pop_back" && cxx() && et->is_struct() && dtor_may_throw(et, true))
         if (Expr* r = vector_library_member(v, name, args, loc)) return r;
+    Expr* one = int_lit(host_callable ? i64(et->size) : 1, int_type);
     if (name == "pop_back" && cxx() && elem_needs_dtor(et)) {
         Var* pv = new_temp(ptr(v->ty), loc);
         Expr* seq = assign(var_ref(pv, loc), addr_of(v));
-        seq = comma(seq, compound_assign(ExprKind::Sub, vec_size(deref(var_ref(pv, loc), loc)), int_lit(1, int_type), loc));
+        seq = comma(seq, compound_assign(ExprKind::Sub, vec_word(deref(var_ref(pv, loc), loc), HookId::vec_size), one, loc));
         Expr* last = index(deref(var_ref(pv, loc), loc), vec_size(deref(var_ref(pv, loc), loc)), loc);
         return cast(comma(seq, destroy_any(last)), void_type);
     }
     if (name == "clear" && cxx() && elem_needs_dtor(et))
         if (Expr* r = vector_library_member(v, name, args, loc)) return r;
     if (name == "pop_back")
-        return cast(compound_assign(ExprKind::Sub, vec_size(v), int_lit(1, int_type), loc), void_type);
-    if (name == "clear") return cast(assign(vec_size(v), int_lit(0, ulong_type)), void_type);
+        return cast(compound_assign(ExprKind::Sub, vec_word(v, HookId::vec_size), one, loc), void_type);
+    if (name == "clear")
+        return cast(assign(vec_word(v, HookId::vec_size),
+                           host_callable ? member(v, vec_off(HookId::vec_data), ulong_type) : int_lit(0, ulong_type)), void_type);
     if (name == "back") {
         Expr* pre;
         Expr* o = once_lvalue(v, &pre);
@@ -2016,20 +2022,20 @@ Expr* Parser::vector_method(Expr* v, StringView name, Vec<Expr*>& args, SrcLoc l
     auto iter_data = [&] { return vec_data(v); };
     if (name == "begin")
         return binary(ExprKind::Add, iter_data(), int_lit(0, long_type, loc), loc);
-    if (name == "end") return binary(ExprKind::Add, iter_data(), vec_size(v), loc);
+    if (name == "end") return vec_end(v, loc);
     if (Expr* d = name == "data" ? vec_data(v) : nullptr) return un(ExprKind::Cast, d->ty, d);
-    if (name == "capacity") return un(ExprKind::Cast, ulong_type, vec_word(v, HookId::vec_cap));
+    if (name == "capacity") return un(ExprKind::Cast, ulong_type, vec_count(v, HookId::vec_cap));
     if (name == "swap" && args.size() == 2 && et->kind == TypeKind::Bool)
         return bool_elem_swap(args[0], args[1], et, loc);
     if (name == "swap") return swap_bits(v, arg_at(args, 0), v->ty, loc);
     auto const_data = [&](Expr* p) { return cxx() ? cast(p, ptr(Types::qual(v->ty->base, Type::cv_const))) : p; };
     if (name == "rbegin" || name == "rend" || name == "crbegin" || name == "crend") {
-        Expr* p = name.ends_with("begin") ? binary(ExprKind::Add, iter_data(), vec_size(v), loc) : iter_data();
+        Expr* p = name.ends_with("begin") ? vec_end(v, loc) : iter_data();
         return lib_call(HookId::lib_make_rev, {name[0] == 'c' ? const_data(p) : p}, loc);
     }
     if (name == "cbegin" || name == "cend")
         return const_data(
-            binary(ExprKind::Add, iter_data(), name == "cbegin" ? int_lit(0, long_type, loc) : vec_size(v), loc));
+            name == "cbegin" ? binary(ExprKind::Add, iter_data(), int_lit(0, long_type, loc), loc) : vec_end(v, loc));
     if (Expr* r = vector_library_member(v, name, args, loc)) return r;
     if (!diag_quiet()) {
         static const char* const vector_members[] = {"size", "empty", "push_back", "pop_back", "emplace_back",
@@ -4347,6 +4353,7 @@ Expr* Parser::builtin_call(StringView name, SrcLoc loc) {
     if (nullary("__builtin_ftl_dlopen")) return int_lit(dynamic_loading, int_type, loc);
     if (nullary("__builtin_ftl_jit")) return int_lit(jit_image, int_type, loc);
     if (nullary("__builtin_ftl_native_object")) return int_lit(native_object, int_type, loc);
+    if (nullary("__builtin_ftl_host_callable")) return int_lit(host_callable, int_type, loc);
     if (nullary("__builtin_ftl_stack_protector")) return int_lit(stack_protector, int_type, loc);
     if (nullary("__builtin_ftl_hardened")) {
         hard_off_seen_ = !lex_options.hardened;

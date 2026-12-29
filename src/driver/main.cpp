@@ -234,6 +234,7 @@ struct LinkFlags {
     bool frame_pointer = false;
     bool pie = false;
     bool no_rvv = false;
+    bool host_callable = false;
 };
 
 struct Options {
@@ -566,7 +567,9 @@ String target_topic() {
         "-march=<isa>\taccepted and ignored: the code is for the RVA23\n"
         "\tprofile (with the V extension)\n"
         "-mno-rvv\tuse no vector (V) instructions, in the runtime\n"
-        "\tlibrary too (inline asm may)\n",
+        "\tlibrary too (inline asm may)\n"
+        "--host-callable\tfor a program inside an emulator: the host can\n"
+        "\tcall its function pointers and read its std::vectors\n",
         String("-mexec-model=reactor\tbuild a module without main: the host calls\n"
                "\t_initialize, then the exports\n"
                "-Wl,--max-memory=<bytes>\tthe most memory the module may grow to\n"
@@ -838,7 +841,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]semantic-interposition"}, {"-f[no-]function-sections"}, {"-f[no-]data-sections"}, {"-fuse-ld=*"},
     {"-flto-partition=*"}, {"-fno-gnu-unique"}, {"-f[no-]merge-constants"}, {"-f[no-]merge-all-constants"},
     {"-funroll-loops"}, {"-funroll-all-loops"}, {"-f[no-]tree-vectorize"}, {"-f[no-]tree-loop-vectorize"},
-    {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]builtin-*"}, {"-f[no-]ipa-*"},
+    {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]builtin"}, {"-f[no-]builtin-*"}, {"-f[no-]ipa-*"},
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
     {"-f[no-]tree-loop-distribute-patterns"}, {"-f[no-]schedule-insns"}, {"-f[no-]schedule-insns2"},
     {"-f[no-]prefetch-loop-arrays"}, {"-f[no-]peel-loops"}, {"-fvect-cost-model=*"}, {"-fsimd-cost-model=*"},
@@ -967,6 +970,7 @@ Options parse_args(int argc, char** argv) {
             o.opt_level = a.find_first_not_of('0', 2) == String::npos ? 0 : 3, level_given = true;
         else if (a == "-o" && i + 1 < argc) o.output = argv[++i], o.output_set = true;
         else if (a.starts_with("-o") && a.size() > 2) o.output = a.substr(2), o.output_set = true;
+        else if (a == "--host-callable" && Ftl::target_has_rvv && Ftl::target_os_linux) o.link.host_callable = true;
         else if (a == "--native-object" && Ftl::target_is_x64 && Ftl::target_os_linux) o.native_object = true;
         else if (Ftl::target_is_x64 && Ftl::target_os_linux && a.starts_with("--emit=")) {
             if (a != "--emit=jit-image") option_error("'%s': expected --emit=jit-image", a.c_str());
@@ -1070,12 +1074,13 @@ Options parse_args(int argc, char** argv) {
             }
             if (!Ftl::target_os_unix) {
                 if (a[2] == 'l') wasm_link_options(o, a, link_warnings);
-            } else if (a.contains(",--export=")) {
+            } else if (a.contains(",--export=") || (Ftl::target_has_rvv && a.contains(",--undefined="))) {
                 for (usize at = 4, e; at < a.size(); at = e + 1) {
                     e = min(a.find(',', at), a.size());
-                    if (a.compare(at, 9, "--export=") == 0) o.exports.push_back(a.substr(at + 9, e - at - 9));
+                    for (StringView name : {"--export=", "--undefined="})
+                        if (StringView(a).substr(at).starts_with(name)) o.exports.push_back(a.substr(at + name.size(), e - at - name.size()));
                 }
-                wl_export = a;
+                if (a.contains(",--export=")) wl_export = a;
             } else if (a.contains(",stack-size=")) {
                 option_error("FTLC does not support '%s': the main thread's stack size comes from the "
                              "system (ulimit -s)", a.c_str());
@@ -1396,7 +1401,8 @@ Options parse_args(int argc, char** argv) {
     }
     if (o.native_object && (o.compile_only || o.assembly || o.preprocess || !o.output_set))
         option_error("--native-object requires -o app.o and a whole program");
-    if (Ftl::target_os_unix && !o.jit_image && !o.native_object && !wl_export.empty())
+    if (o.link.host_callable) o.link.pie = false;   // (its functions are at fixed addresses)
+    if (Ftl::target_os_unix && !o.jit_image && !o.native_object && !o.link.host_callable && !wl_export.empty())
         option_error("'%s' is an option for WebAssembly%s", wl_export.c_str(),
                      Ftl::target_is_x64 && Ftl::target_os_linux ? ", --native-object and --emit=jit-image" : ": this ftlc does not write WebAssembly");
     if (jit_base_given && !o.jit_image) option_error("--jit-base requires --emit=jit-image");
@@ -2058,6 +2064,7 @@ constexpr LinkFlagField link_flag_fields[] = {
     {"sspall", &LinkFlags::ssp_all, false},      {"hardened", &LinkFlags::hardened, false},
     {"common", &LinkFlags::common, false},       {"dlopen", &LinkFlags::dlopen, false},
     {"fp", &LinkFlags::frame_pointer, false},    {"norvv", &LinkFlags::no_rvv, false},
+    {"host", &LinkFlags::host_callable, false},
 };
 
 void code_flags(const Options& opt) {
@@ -2067,6 +2074,7 @@ void code_flags(const Options& opt) {
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::native_object = opt.native_object;
     Ftl::jit_image = opt.jit_image;
+    Ftl::host_callable = l.host_callable;
     Ftl::plain_char_signed = !l.unsigned_char, Ftl::signed_wrap = l.wrapv;
     Ftl::rounding_math = l.rounding_math;
     Ftl::dynamic_loading = l.dlopen;
@@ -3540,6 +3548,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         emitters = Plugin::with_hook(lx.plugins_used, true);
     Plugin::whole_program = !object;
     parse_setup.for_object = object;
+    parse_setup.keep = Ftl::host_callable && !object ? &opt.exports : nullptr;
     parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
     Relink::before_parse(opt, plan, main_lines, *(front_units ? front_units : &no_units), lx, t0, t1);
     Program prog = parse(lx, user_start, cxx);
@@ -3694,7 +3703,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     co.optimize = opt.opt_level > 0;
     co.isa = opt.isa;
     co.debug = opt.link.debug, co.input = opt.input, co.cxx = cxx;
-    co.symbols = opt.assembly;
+    co.symbols = opt.assembly || opt.link.host_callable;
     co.emit_function = opt.emit_function;
     co.stack_protector = Ftl::stack_protector;
     co.frame_pointer = opt.link.frame_pointer;

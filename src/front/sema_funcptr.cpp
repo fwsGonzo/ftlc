@@ -1480,7 +1480,7 @@ Expr* Parser::fp_raw_call(Func* raw, Func* in, Type* rt, SrcLoc loc) {
 Stmt* Parser::fp_raw_test(Func* raw, Func* in, Type* rt, SrcLoc loc) {
     Stmt* s = mk_stmt(StmtKind::If, loc);
     s->expr = bin(ExprKind::Ge, int_type, cast(var_node(in->params[in->fp_id], long_type, loc), ulong_type),
-                  int_lit(native_object ? native_fns_end : 0x10000, ulong_type, loc));
+                  int_lit(fn_slots() ? fn_slots_end() : 0x10000, ulong_type, loc));
     Expr* c = fp_raw_call(raw, in, rt, loc);
     Stmt* r = mk_stmt(StmtKind::Return, loc);
     if (rt->kind == TypeKind::Void) s->body = block_of({expr_stmt(c, loc), r}, loc);
@@ -1873,8 +1873,10 @@ bool Parser::build_fn_dispatchers() {
                 raw &= word(p);
                 ++(p->kind != TypeKind::Ref && p->is_float() ? floats : ints);
             }
-            raw &= ints <= (raw_function_pointers() ? 15 : 5) && floats <= 8;
-            if (raw && from_data) raw_fn = runtime_func(ints <= 5 ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
+            // (__ftl_fnptr_raw moves the integer registers after the pointer's; RISC-V and a64 have eight.)
+            raw &= ints <= (host_callable ? 7 : raw_function_pointers() ? 15 : 5) && floats <= 8;
+            if (raw && from_data)
+                raw_fn = runtime_func(ints <= 5 || host_callable ? "__ftl_fnptr_raw" : "__ftl_fnptr_raw_wide");
             i64 span = 0;
             for (Func* f : *all) span = max(span, fn_number(func_ids_[f]));
             table = raw && ints <= 5 && all->size() >= fp_table_min && usize(span) <= 32 * all->size() + 256;
@@ -1957,7 +1959,7 @@ bool Parser::build_fn_dispatchers() {
                 c->args().push_back(var_node(id, long_type, loc));
                 Stmt* s = mk_stmt(StmtKind::If, loc);
                 s->expr = bin(ExprKind::Ge, int_type, cast(var_node(id, long_type, loc), ulong_type),
-                              int_lit(0x10000, ulong_type, loc));
+                              int_lit(host_callable ? host_fns_end : 0x10000, ulong_type, loc));
                 s->body = mk_stmt(StmtKind::Block, loc);
                 if (sret) s->body->list() = {expr_stmt(c, loc), mk_stmt(StmtKind::Return, loc)};
                 else returned(s->body, c);

@@ -268,17 +268,23 @@ inline bool int_conversion_off = false;
 inline bool implicit_decl_off = false;
 inline bool native_object = false;
 inline bool jit_image = false;   // --emit=jit-image: code a running program loads into itself
+inline bool host_callable = false;   // --host-callable: an executable whose functions an emulator's host calls
 inline u64 jit_base = 0x40000000;
 inline bool profiling = false;
 inline int stack_protector = 0;
 inline bool dynamic_loading = false;
 // A function pointer's value is a number, from first_fn. With --native-object it is an address too, which the system's
 // code can call: that of the number's slot, eight bytes each from native_fns, where the program puts jumps when it starts.
+// With --host-callable the slots are in the executable: its code begins with them, at host_fns.
 inline constexpr i64 first_fn = 16, native_fns = 0x10000, native_fns_end = 0x200000;
-[[nodiscard]] inline i64 fn_pointer(i64 n) { return native_object ? native_fns + 8 * n : n; }
-[[nodiscard]] inline i64 fn_number(i64 p) { return !native_object ? p : p % 8 ? -1 : (p - native_fns) / 8; }
+inline constexpr i64 host_fns = 0x401000, host_fns_end = 0x481000;
+[[nodiscard]] inline bool fn_slots() { return native_object || host_callable; }
+[[nodiscard]] inline i64 fn_slots_at() { return host_callable ? host_fns : native_fns; }
+[[nodiscard]] inline i64 fn_slots_end() { return host_callable ? host_fns_end : native_fns_end; }
+[[nodiscard]] inline i64 fn_pointer(i64 n) { return fn_slots() ? fn_slots_at() + 8 * n : n; }
+[[nodiscard]] inline i64 fn_number(i64 p) { return !fn_slots() ? p : p % 8 ? -1 : (p - fn_slots_at()) / 8; }
 // Values that are no function ids are addresses of the host's functions.
-[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || native_object || jit_image; }
+[[nodiscard]] inline bool raw_function_pointers() { return dynamic_loading || fn_slots() || jit_image; }
 inline bool rounding_math = false;
 inline bool popcnt_insn = false;
 

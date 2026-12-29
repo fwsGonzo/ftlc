@@ -1678,6 +1678,9 @@ Type* Parser::struct_spec() {
                 in = in->cls->sd->closure_of;
             if (in->cls && in->cls->is_struct()) sd->local_in = in->cls;
         }
+        if (cxx() && tu_main_lines_ && !anon && !sd->outer && depth() == 0 && !in_runtime()
+            && (replaced_class_ || tu_prev_tags_.contains(key)))
+            sd->other_file = ++other_file_classes_;
         nested_outer_ = nullptr;
         slot = arena().make<Type>();
         slot->kind = TypeKind::Struct;
@@ -5420,6 +5423,7 @@ void Parser::file_scope_asm() {
     auto trim = asm_trim;
     bool own_labels = text.starts_with(".ftl_assembly_file");
     af.own_labels = own_labels;
+    af.unit = u32(tu_count_);
     StringSet globals, weaks;
     for (StringView l : asm_split(text, '\n'))
         for (StringView st : asm_split(l, ';')) {
@@ -5502,7 +5506,10 @@ void Parser::file_scope_asm() {
             if (vis) declare(interner().intern(name), EntryKind::Var, g, 0, loc);
         }
         if (weaks.contains(name)) asm_weak_vars_.insert(g);
-        for (auto& [l, off] : block_labels) af.data[l] = {g, off};
+        for (auto& [l, off] : block_labels) {
+            af.data[l] = {g, off};
+            asm_unit_data_[u64(af.unit) << 32 | interner().intern(l)] = {g, off};
+        }
         for (usize k = refs_from; k < af.data_refs.size(); ++k) af.data_refs[k].in = g;
         refs_from = af.data_refs.size();
         block_labels.clear();
@@ -5860,6 +5867,7 @@ void Parser::file_scope_asm() {
         out_af.lines = std::move(blob_lines);
         out_af.indirect = indirect;
         out_af.own_labels = own_labels;
+        out_af.unit = u32(tu_count_);
         out_af.section = named_exec(sec) ? sec : String();
         String out;
         Vec<Pair<String, usize>> labels;

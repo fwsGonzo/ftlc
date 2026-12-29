@@ -131,31 +131,27 @@ template <class T> void __ftl_vec_erase_mv(T* d, long size, long at, long n) {
   for (long k = at; n && k + n < size; k++) d[k] = static_cast<T&&>(d[k + n]);
   __ftl_destroy_nx(d + size - n, n);
 }
-struct __ftl_vraw {
-  char* p;
-  long n, cap;
-};
 template <class T, class X> T* __ftl_vec_insert_obs(void* vp, long at, X* val) {
   constexpr bool rv = !is_const_v<X>;
-  __ftl_vraw* v = (__ftl_vraw*)vp;
+  __ftl_vec* v = (__ftl_vec*)vp;
   T* d = (T*)v->p;
-  long n = v->n;
-  if (n < v->cap) {
+  long n = __ftl_vn(v, (long)sizeof(T));
+  if (n < __ftl_vcap(v, (long)sizeof(T))) {
     if (at == n) {
       if constexpr (rv) new (d + n) T(static_cast<T&&>(*val));
       else new (d + n) T(*val);
-      v->n = n + 1;
+      __ftl_vset_n(v, n + 1, (long)sizeof(T));
       return d + at;
     }
     if constexpr (rv) {
       new (d + n) T(static_cast<T&&>(d[n - 1]));
-      v->n = n + 1;
+      __ftl_vset_n(v, n + 1, (long)sizeof(T));
       for (long k = n - 1; k > at; k--) d[k] = static_cast<T&&>(d[k - 1]);
       d[at] = static_cast<T&&>(*val);
     } else {
       T tmp(*val);
       new (d + n) T(static_cast<T&&>(d[n - 1]));
-      v->n = n + 1;
+      __ftl_vset_n(v, n + 1, (long)sizeof(T));
       for (long k = n - 1; k > at; k--) d[k] = static_cast<T&&>(d[k - 1]);
       d[at] = static_cast<T&&>(tmp);
     }
@@ -187,9 +183,7 @@ template <class T, class X> T* __ftl_vec_insert_obs(void* vp, long at, X* val) {
     for (long k = 0; k < n; k++) d[k].~T();
   }
   ::free(d);
-  v->p = (char*)nb;
-  v->n = n + 1;
-  v->cap = nc;
+  __ftl_vset(v, (char*)nb, n + 1, nc, (long)sizeof(T));
   return nb + at;
 }
 [[ftl::hooks(lib_vec_reloc_copy = __ftl_vec_reloc_copy)]];
@@ -209,9 +203,10 @@ template <class T> void __ftl_vec_reloc_copy(T* d, T* s, long n, T* x) {
 }
 template <class V, class X> void __ftl_vec_put(V& v, X&& x) {
   using E = remove_cvref_t<decltype(v[0])>;
-  __ftl_vraw* r = (__ftl_vraw*)(void*)&v;
-  ::new ((void*)((E*)r->p + r->n)) E(static_cast<X&&>(x));
-  r->n++;
+  __ftl_vec* r = (__ftl_vec*)(void*)&v;
+  const long n = __ftl_vn(r, (long)sizeof(E));
+  ::new ((void*)((E*)r->p + n)) E(static_cast<X&&>(x));
+  __ftl_vset_n(r, n + 1, (long)sizeof(E));
 }
 template <bool End = false, class V, class It> void __ftl_insert_k(V& v, long at, long k, It src) {
   long old = v.size(), tail = old - at;
@@ -219,10 +214,11 @@ template <bool End = false, class V, class It> void __ftl_insert_k(V& v, long at
     if (End || !tail || (long)v.capacity() < old + k) {
       using E = typename V::value_type;
       auto put = [&](V& o) {
-        __ftl_vraw* r = (__ftl_vraw*)(void*)&o;
-        E* d = (E*)r->p + r->n;
+        __ftl_vec* r = (__ftl_vec*)(void*)&o;
+        const long n = __ftl_vn(r, (long)sizeof(E));
+        E* d = (E*)r->p + n;
         for (long i = 0; i < k; i++) d[i] = static_cast<E>(src[i]);
-        r->n += k;
+        __ftl_vset_n(r, n + k, (long)sizeof(E));
       };
       if ((long)v.capacity() >= old + k) return put(v);
       V nv;

@@ -12,7 +12,7 @@ check() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else echo "FAIL $1: expec
 printf 'int main() { unsigned u = 5; int n{u}; return n - 5; }\n' > narrow.cpp
 "$cc" narrow.cpp -o narrow 2> log; check 45-default $? 0
 "$cc" -fstrict-std narrow.cpp -o narrow 2> log; check 45-strict $? 1
-"$cc" -fno-builtin-memcpy -fno-builtin-strlen narrow.cpp -o narrow 2> log; check no-builtin-name $? 0
+"$cc" -fno-builtin -fno-builtin-memcpy -fno-builtin-strlen narrow.cpp -o narrow 2> log; check no-builtin-name $? 0
 for h in bit charconv expected filesystem format ranges span ftl/sha256.h; do echo "#include <$h>"; done > inc.cpp
 echo 'int main() { return 0; }' >> inc.cpp
 "$cc" -std=c++23 -Winclude --color=never -fsyntax-only inc.cpp 2> log; check 66-exit $? 0; check 66 "$(grep -c 'unused include <' log)" 8

@@ -196,15 +196,30 @@ int __ftl_gettid(void) {
   return __ftl_tid;
 }
 int __ftl_live_threads = 1;
-#if defined(__x86_64__) && !defined(__ftl_host_os__)
-long __ftl_dl_dlsym;
-__attribute__((noinline)) long __ftl_dl_call(long a, long b, long c, long d, long fn) {
-  return __builtin_syscall(__FTL_NR_getpid, a, b, c, d, fn);
-}
+#if (defined(__x86_64__) || defined(__riscv)) && !defined(__ftl_host_os__)
 static void __ftl_dl_say(const char* s) {
   long n = 0;
   while (s[n]) n++;
   __builtin_syscall(__FTL_NR_write, 2, (long)s, n);
+}
+__attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
+  __ftl_dl_say(__builtin_ftl_jit()
+      ? "ftlc: a call through a null pointer, or to a function of the host's whose type FTLC cannot call through a pointer\n"
+      : __builtin_ftl_host_callable()
+      ? "ftlc: a call through a null pointer, or to an address outside the program whose type FTLC cannot call\n"
+      : "ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
+  abort();
+}
+// --native-object, --host-callable
+__attribute__((noinline, cold)) void __ftl_native_no_fn(void) {
+  __ftl_dl_say("ftlc: a library or the host called a function pointer of this program's whose type it cannot call\n");
+  abort();
+}
+#endif
+#if defined(__x86_64__) && !defined(__ftl_host_os__)
+long __ftl_dl_dlsym;
+__attribute__((noinline)) long __ftl_dl_call(long a, long b, long c, long d, long fn) {
+  return __builtin_syscall(__FTL_NR_getpid, a, b, c, d, fn);
 }
 long __ftl_dl_find(long* slot, const char* name) {
   long f = __FTL_LOADP(slot);
@@ -259,12 +274,6 @@ char* dlerror(void) {
 }
 int dladdr(const void* addr, Dl_info* info) {
   return __builtin_ftl_dlopen() ? (int)__FTL_DL("dladdr", addr, info, 0, 0) : 0;
-}
-__attribute__((noinline, cold)) void __ftl_dl_bad_call(void) {
-  __ftl_dl_say(__builtin_ftl_jit()
-      ? "ftlc: a call through a null pointer, or to a function of the host's whose type FTLC cannot call through a pointer\n"
-      : "ftlc: a call through a null pointer, or one of a type that FTLC cannot pass to a shared library\n");
-  abort();
 }
 struct __ftl_dl_thread {
   struct __ftl_thread t;
@@ -1562,10 +1571,6 @@ void __ftl_native_start(void) {
   }
   memcpy((void*)at, (void*)__ftl_native_fns[0], n);
   __builtin_syscall(__FTL_NR_mprotect, at, n, 5);
-}
-__attribute__((noinline, cold)) void __ftl_native_no_fn(void) {
-  __ftl_dl_say("ftlc: a library called a function pointer of this program's whose type it cannot call\n");
-  abort();
 }
 // --emit=jit-image: the loader (src/jit/ftlc_jit.h) fills in the first four words. State in src/jit/jit_image.h.
 struct __ftl_jit_words {

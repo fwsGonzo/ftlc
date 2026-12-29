@@ -4,6 +4,7 @@
 // Calls between FTLC's code and another compiler's (the host's): the program a --emit=jit-image is loaded into, or the
 // libraries of --native-object and -fdlopen. Both sides of such a call follow the System V ABI, which differs from
 // FTLC's own only for classes: FTLC passes the address of a copy.
+// The host of --host-callable is an emulator that calls into the program it runs as RISC-V's lp64d ABI has it.
 
 #include "ir/builder.h"
 #include "ir/lower.h"
@@ -16,6 +17,7 @@ struct HostValue {
     enum Kind : u8 { None, Scalar, Words, Memory, X87 };
     SmallVec<Ty, 2> words;       // Words: the register each eight bytes go in (V128: all sixteen)
     SmallVec<u8, 2> offsets;
+    SmallVec<Ty, 2> mems;        // lp64d: what each is in the class
     const Type* ty = nullptr;
     Kind kind = None;
     bool code = false;           // a pointer to a function
@@ -30,6 +32,40 @@ bool has_destructor(const Type* t) {
 }
 
 u32 round8(u32 n) { return (n + 7) & ~7u; }
+
+constexpr bool lp64d = arch_info.arch == Arch::Riscv64;
+
+// The one or two members lp64d passes in registers of their own kinds, if one of them is floating-point.
+bool lp64d_members(const Type* t, u32 off, HostValue& v) {
+    if (!t->size) return true;
+    if (t->kind == TypeKind::Array) {
+        for (i64 k = 0; k < t->count; ++k)
+            if (!lp64d_members(t->base, off + u32(k) * t->base->size, v)) return false;
+        return true;
+    }
+    if (!t->is_struct()) {
+        if (!t->is_scalar() || t->bitw || v.words.size() == 2) return false;
+        Ty m = mem_ty(t);
+        v.words.push_back(m == Ty::F32 || m == Ty::F64 || m == Ty::I64 ? m : Ty::I32);
+        v.mems.push_back(m), v.offsets.push_back(u8(off));
+        return true;
+    }
+    if (!t->sd || t->sd->is_union || !vector_lanes(t->sd).empty()) return false;
+    for (const BaseSpec& b : t->sd->bases)
+        if (b.ty && (b.is_virtual || !lp64d_members(b.ty, off + b.offset, v))) return false;
+    for (const Field& f : t->sd->fields)
+        if (f.ty && (f.bit_width || !lp64d_members(f.ty, off + f.offset, v))) return false;
+    return true;
+}
+
+bool is_float_ty(Ty t) { return t == Ty::F32 || t == Ty::F64; }
+
+void lp64d_words(HostValue& v, bool members) {
+    v.words.clear(), v.mems.clear(), v.offsets.clear();
+    if (members && lp64d_members(v.ty, 0, v) && any_of(v.words, is_float_ty)) return;
+    v.words.clear(), v.mems.clear(), v.offsets.clear();
+    for (u32 at = 0; at < v.ty->size; at += 8) v.words.push_back(Ty::I64), v.mems.push_back(Ty::I64), v.offsets.push_back(u8(at));
+}
 
 // Why the host cannot pass or receive a t, or null.
 const char* host_value(Type* t, HostValue& v) {
@@ -51,6 +87,7 @@ const char* host_value(Type* t, HostValue& v) {
     if (t->sd && !vector_lanes(t->sd).empty() && t->size != 16) return "a vector that is not of 16 bytes by value";
     v.kind = HostValue::Memory;
     if (t->size > 16) return nullptr;
+    if constexpr (lp64d) return v.kind = HostValue::Words, lp64d_words(v, true), nullptr;
     SysvClass cls[2] = {SysvClass::None, SysvClass::None};
     sysv_classify(t, 0, cls);
     for (SysvClass c : cls) {
@@ -157,11 +194,72 @@ struct JitNames {
     Function* address = nullptr;   // or null: function pointers are addresses already
     UnorderedMap<const Func*, Function*> entries;
 
+    // lp64d's arguments, as FTLC's functions take them.
+    void lp64d_params(Glue& g, const Function* f, const HostSignature& s, usize hidden, Vec<Inst*>& ops) {
+        u32 ints = g.f.params.size() != 0, floats = 0, at = 0;
+        Inst* frame = nullptr;
+        struct Word {
+            Inst* reg;
+            u32 at;
+        };
+        auto word = [&]() -> Word {
+            if (ints < 8) return ++ints, Word{g.arg(Ty::I64), 0};
+            return {nullptr, exchange(at, at + 8)};
+        };
+        struct Param {
+            const HostValue* v;
+            Ty t;
+            bool own;           // in registers of their own kinds
+            Vec<Word> words;
+        };
+        Vec<Param> ps;
+        Vec<HostValue> whole(s.params.size());
+        for (usize k = 0; k < s.params.size(); ++k) {
+            Param p{&s.params[k], f->params[k + hidden], false, {}};
+            if (p.v->kind == HostValue::Words) {
+                u32 x = u32(std::ranges::count_if(p.v->words, is_float_ty)), i = u32(p.v->words.size()) - x;
+                if (x && ints + i <= 8 && floats + x <= 8) {
+                    p.own = true, ints += i, floats += x;
+                    for (Ty t : p.v->words) p.words.push_back({g.arg(t), 0});
+                } else {
+                    whole[k] = *p.v, lp64d_words(whole[k], false), p.v = &whole[k];
+                    if (ints >= 8 && p.v->ty->align == 16) at = (at + 15) & ~15u;
+                    for (usize w = 0; w < p.v->words.size(); ++w) p.words.push_back(word());
+                }
+            } else if (p.v->kind == HostValue::Scalar && is_float_ty(p.t) && floats < 8) {
+                p.own = true, ++floats, p.words.push_back({g.arg(p.t), 0});
+            } else {
+                p.words.push_back(word());
+            }
+            ps.push_back(std::move(p));
+        }
+        auto value = [&](const Word& w) {
+            if (w.reg) return w.reg;
+            if (!frame) frame = g.b.make(Op::Syscall, Ty::I64), frame->imm = asm_imm(AsmOp::FrameAddr);
+            return g.load_word(frame, w.at, Ty::I64);
+        };
+        for (const Param& p : ps) {
+            if (p.v->kind == HostValue::Words) {
+                Inst* to = g.slot(16);
+                for (usize w = 0; w < p.words.size(); ++w)
+                    g.b.store(p.v->mems[w], g.b.offset(to, p.v->offsets[w]), value(p.words[w]));
+                ops.push_back(to);
+                continue;
+            }
+            Inst* x = value(p.words[0]);
+            // The host need not have extended a 32-bit value.
+            if (!p.own && (p.t == Ty::I32 || p.t == Ty::F32)) x = g.b.make(Op::Trunc, Ty::I32, {x});
+            if (!p.own && is_float_ty(p.t)) x = g.b.make(Op::Bitcast, p.t, {x});
+            ops.push_back(x);
+        }
+    }
+
     // What the host calls: takes its arguments as the ABI has them and ends an exception f let out.
     Function* entry(const Func* src, const HostSignature& s) {
         if (auto it = entries.find(src); it != entries.end()) return it->second;
         Function* f = irf_of(src);
         if (!f || (f->blocks.empty() && !f->undefined)) return nullptr;
+        if (host_callable && f->naked_asm) return f;
         Function* w = arena().make<Function>();
         w->name = "__ftl_entry." + f->name;
         w->attrs |= FnAttr::NoInline;
@@ -186,7 +284,8 @@ struct JitNames {
         Vec<OnStack> stack;
         Vec<InWords> packed;
         u32 at = 16;
-        for (usize k = 0; k < s.params.size(); ++k) {
+        if constexpr (lp64d) lp64d_params(g, f, s, hidden, ops);
+        for (usize k = 0; !lp64d && k < s.params.size(); ++k) {
             const HostValue& v = s.params[k];
             Ty t = f->params[k + hidden];
             if (regs.takes(v, t)) {
@@ -237,8 +336,12 @@ struct JitNames {
             w->ret_ty = Ty::I64;
             g.b.make(Op::Ret, Ty::None, {to});
         } else if (s.ret.kind == HostValue::Words && !s.ret.words.empty()) {
-            Inst* lo = g.load_word(result, s.ret.offsets[0], s.ret.words[0]);
-            Inst* hi = s.ret.words.size() == 2 ? g.load_word(result, 8, s.ret.words[1]) : nullptr;
+            auto word = [&](usize k) {
+                Ty t = s.ret.words[k];
+                return g.b.load(t, lp64d ? s.ret.mems[k] : t, g.b.offset(result, s.ret.offsets[k]), true);
+            };
+            Inst* lo = word(0);
+            Inst* hi = s.ret.words.size() == 2 ? word(1) : nullptr;
             w->ret_ty = s.ret.words[0];
             if (hi) g.b.make(Op::Ret, Ty::None, {lo, hi});
             else g.b.make(Op::Ret, Ty::None, {lo});
@@ -327,7 +430,7 @@ struct JitNames {
     // Parser::call_by_address
     void by_address(const Func* src, Function* f) {
         HostSignature s = host_signature(src);
-        if (s.why.empty()) return import(src, f, s, true);
+        if (s.why.empty() && !lp64d) return import(src, f, s, true);
         f->undefined = false;
         Glue g(mod, *f);
         for (Ty t : ThinVec<Ty>(f->params)) g.arg(t, false);
@@ -344,6 +447,7 @@ static void lower_native_names(const Program& prog, JitNames& names, const Vec<P
         names.enter = names.irf_of(prog.native_enter), names.leave = names.irf_of(prog.native_leave);
     UnorderedSet<const Func*> seen;
     for (auto [f, user] : undefined) {
+        if (host_callable) break;
         Function* irf = names.irf_of(f);
         if (!seen.insert(f).second || !irf->undefined || f->runtime || names.mod.host_imports.contains(irf)) continue;
         if (prog.cxx && !f->extern_c && f->c_linkage != 1) continue;
@@ -361,6 +465,15 @@ static void lower_native_names(const Program& prog, JitNames& names, const Vec<P
         Function* e = callable && s.why.empty() ? names.entry(f, s) : nullptr;
         names.mod.fn_entries.push_back(e ? e : none);
     }
+    if (!host_callable) return;
+    for (auto [f, sym] : prog.jit_exports) {
+        while (f->link) f = f->link;
+        HostSignature s = host_signature(f);
+        Function* e = s.why.empty() ? names.entry(f, s) : nullptr;
+        if (!e) fatal(f->loc, "'{}' is a function the host can call by its name, but it {}", interner().name(sym),
+                      s.why.empty() ? String("has no code") : s.why);
+        names.mod.host_exports.push_back({e, String(interner().name(sym))});
+    }
 }
 
 void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const Func*),
@@ -370,7 +483,7 @@ void lower_jit_names(const Program& prog, Module& mod, Function* (*irf_of)(const
     UnorderedSet<const Func*> through;
     for (auto [f, user] : undefined)
         if (prog.by_address.contains(f) && through.insert(f).second) names.by_address(f, irf_of(f));
-    if (native_object) return lower_native_names(prog, names, undefined);
+    if (fn_slots()) return lower_native_names(prog, names, undefined);
     if (!jit_image) return;
     if (prog.jit_landed) names.landed = irf_of(prog.jit_landed);
     UnorderedSet<const Func*> seen;

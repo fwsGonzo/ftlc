@@ -850,6 +850,7 @@ struct Global {
         i32 string_index;
         i32 global_index = -1;
         i64 addend = 0;
+        bool half = false;   // four bytes
     };
     Vec<Reloc> relocs;
 };
@@ -879,6 +880,7 @@ struct Module {
         u32 size = 0;
     };
     Vec<NamedSym> named_syms;
+    Vec<NamedSym> host_data;   // (--host-callable) objects the host finds by name
     Vec<String> strings;
     Vec<u64> string_ranks;   // where each belongs among the others, if that is not where it is
     Vec<u32> string_order(const Vec<u8>& live) const {

@@ -8,6 +8,16 @@ Experimental: a cross compiler, and a compiler that runs on RISC-V Linux itself.
 - `-mno-rvv`: no vector instructions, for cores and emulators without V; the runtime library's code has none either.
   It holds for the whole program when one of its files was compiled with it. Inline asm and `.s` files may still use
   them. `-mrvv` is the default.
+- `--host-callable`: for a program that runs inside an emulator such as [libriscv](https://github.com/libriscv/libriscv),
+  whose host calls into it and shares memory with it. Give it to every compile and to the link:
+  - a function pointer is an address that the host can call, between `0x401000` and `0x481000`;
+  - a `std::vector` is its begin, end and end of storage, as in libstdc++ and libc++ (`std::vector<bool>` is not:
+    it has one byte per element);
+  - vectors get their memory from `malloc` alone, which the program may define itself, for example as system calls.
+
+  The other library types keep FTLC's layouts. `std::string` is libc++'s with the alternate string layout, and
+  `std::string_view` is a pointer and a length: build libriscv with `-DRISCV_GUEST_STRING=libc++-alt`. The rest, such as
+  `std::unordered_map`, is not something for a host to read.
 - To run one in QEMU: `qemu-riscv64 -cpu rv64,v=true,zba=true,zbb=true,zbs=true,zcb=true,zfa=true,zicond=true a.out`.
 - `long double` has `double`'s precision in 16 bytes, not the 128-bit format GCC uses on RISC-V Linux.
 - Integer and float loops use 128-bit vectors on every vector length; `memcpy`, `memmove` and `memset` use the whole

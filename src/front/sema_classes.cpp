@@ -707,7 +707,7 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
         }
     if (a.alias) alias_of_.push_back({f, a.alias - 1});
     if (a.section) f->rare.own().asm_section = a.section;
-    if (target_has_host_names || native_object)
+    if (target_has_host_names || fn_slots())
         for (const LexResult::HostAttr& h : lx_.host_attrs) {
             if (h.at < from || h.at > a.at) continue;
             Array<u32, 3>& names = prog_.host_names[f];
@@ -7133,7 +7133,7 @@ Expr* Parser::destroy_any(Expr* obj) {
     Expr* elems = call(
         f,
         {member(v, vec_off(HookId::vec_data), ptr(et)),
-         cast(member(deref(var_ref(pv, obj->loc), obj->loc), vec_off(HookId::vec_size), ulong_type), long_type)},
+         cast(vec_size(deref(var_ref(pv, obj->loc), obj->loc)), long_type)},
         obj->loc
     );
     Override no_check(no_exc_check_, true);

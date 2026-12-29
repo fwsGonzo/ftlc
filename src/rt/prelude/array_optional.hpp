@@ -260,10 +260,11 @@ template <class It> constexpr bool __ftl_fwd20() {
 }
 template <class T, class It> void __ftl_vec_extend(vector<T>& v, It f, It l, unsigned long k) {
   __ftl_vec* r = (__ftl_vec*)(void*)&v;
-  T* d = (T*)r->p + r->n;
+  long n = __ftl_vn(r, (long)sizeof(T));
+  T* d = (T*)r->p + n;
   if constexpr (is_pointer_v<It> && is_same_v<remove_const_t<remove_pointer_t<It>>, T> && is_trivially_constructible_v<T, decltype(*f)>) {
     if (k) __builtin_memcpy((void*)d, (const void*)f, k * sizeof(T));
-    r->n += (long)k;
+    __ftl_vset_n(r, n + (long)k, (long)sizeof(T));
   } else if constexpr (is_scalar_v<T>) {
     if constexpr (requires { typename It::__ftl_seg; })
       for (long i = 0, m; i < (long)k; i += m, f += m) {
@@ -272,13 +273,13 @@ template <class T, class It> void __ftl_vec_extend(vector<T>& v, It f, It l, uns
       }
     else if constexpr (is_pointer_v<It>) for (unsigned long i = 0; i < k; i++) d[i] = static_cast<T>(f[i]);
     else for (unsigned long i = 0; i < k; i++, (void)++f) d[i] = static_cast<T>(*f);
-    r->n += (long)k;
+    __ftl_vset_n(r, n + (long)k, (long)sizeof(T));
   } else if constexpr (is_rvalue_reference_v<decltype(*f)> && is_move_constructible_v<T>) {
     for (; f != l; ++f) v.emplace_back(*f);
   } else {
     for (; f != l; ++f, (void)++d) {
       ::new ((void*)d) T(*f);
-      r->n++;
+      __ftl_vset_n(r, ++n, (long)sizeof(T));
     }
   }
 }

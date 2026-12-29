@@ -350,7 +350,7 @@ static void place_sections(LowerShared& sh, const Vec<Pair<Var*, u32>>& bounds) 
         obj.data.resize(obj.size, 0);
         obj.align = max(obj.align, al);
         obj.zero &= g.zero, obj.readonly &= g.readonly;
-        for (const Global::Reloc& r : g.relocs) obj.relocs.push_back({r.offset + at, r.string_index, r.global_index, r.addend});
+        for (const Global::Reloc& r : g.relocs) obj.relocs.push_back({r.offset + at, r.string_index, r.global_index, r.addend, r.half});
         g.relocs.clear();
         moved[v->id] = {it->second, at};
         sh.section_at[v] = at;
@@ -421,16 +421,21 @@ class Lowerer {
             for (auto& r : g->crelocs()) {
                 if (r.target && r.target->weak_undef) [[unlikely]] {
                     u64 v = u64(r.addend);
-                    std::memcpy(gl.data.data() + r.offset, &v, target_ptr_size);
+                    std::memcpy(gl.data.data() + r.offset, &v, r.half() ? 4 : target_ptr_size);
                     continue;
                 }
                 gl.relocs.push_back(
-                    {r.offset, r.target ? -1 : r.string_index, r.target ? r.target->id : -1, r.addend}
+                    {r.offset, r.target ? -1 : r.string_index, r.target ? r.target->id : -1, r.addend, r.half()}
                 );
                 if (!r.target) mod.string_used[r.string_index] = true;
             }
         }
         if (!prog.section_vars.empty()) place_sections(sh, bounds);
+        for (const auto& s : prog.host_data) {
+            auto at = sh.section_at.find(s.var);
+            mod.host_data.push_back({String(interner().name(s.name)), s.offset + (at == sh.section_at.end() ? 0 : at->second),
+                                     i32(s.var->id), u32(s.var->ty->size)});
+        }
         LoweredRefs top;
         u64 bodies = 0;
         for (Func* f : prog.funcs) bodies += f->body ? (16 + 8 * f->locals.size()) * work_ns : 0;
@@ -709,7 +714,8 @@ class Lowerer {
         for (Type* p : f->ty->params) irf->params.push_back(abi_ty(p));
         if (f->body && f->ty->base->is_aggregate() && !f->ty->params.empty()
             && f->ty->params[0]->kind == TypeKind::Ptr) {
-            irf->reg_ret = target_is_x64 && (f->attrs & FnAttr::Naked) ? sysv_ret_pieces(f->ty->base, irf->ret_pieces)
+            constexpr bool riscv = arch_info.arch == Arch::Riscv64;
+            irf->reg_ret = (target_is_x64 || riscv) && (f->attrs & FnAttr::Naked) ? sysv_ret_pieces(f->ty->base, irf->ret_pieces)
                                                                          : reg_ret_pieces(f->ty->base, irf->ret_pieces, 16);
             if (!irf->reg_ret) irf->ret_pieces.clear();
             irf->ret_align = u8(std::min<u32>(f->ty->base->align, 16));

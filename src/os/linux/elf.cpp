@@ -119,6 +119,9 @@ struct SymbolData {
                 return u16(first_named + k);
         return 0;
     };
+    UnorderedSet<StringView> exported;
+    if (host_callable)
+        for (const auto& [f, name] : m.host_exports) exported.insert(name);
     for (usize k = 0; k < fs.size(); ++k) {
         Function* f = fs[k].second;
         u64 addr = image_base + text_off + fs[k].first;
@@ -131,18 +134,24 @@ struct SymbolData {
         } else if (u16 n = named_index(f->section)) {
             shndx = n;
         }
-        syms.push_back({f->name, 2, shndx, addr, size});
+        // (the host's symbol of the name is the function's entry)
+        if (exported.contains(f->name)) syms.push_back({interner().name(interner().intern(f->name + ".body")), 2, shndx, addr, size});
+        else syms.push_back({f->name, 2, shndx, addr, size});
     }
+    for (const auto& [f, name] : m.host_exports)
+        if (host_callable) syms.push_back({name, 2, ShText, image_base + text_off + u64(f->text_pos), 0});
     if (img.debug || img.symbols) {
         for (usize i = 0; i < m.globals.size(); ++i) {
             const Global& g = m.globals[i];
             if (!(*sd.glob_live)[i] || g.tls || g.name.empty() || g.name[0] == '.') continue;
+            if (any_of(m.host_data, [&](const auto& ns) { return ns.name == g.name; })) continue;
             u64 addr = (*sd.glob_addr)[i];
             u16 sec = addr - sd.ro_addr < sd.ro_size ? ShRodata : addr - sd.relro_addr < sd.relro_size ? ShRelro : g.zero ? ShBss : ShData;
             if (u16 n = named_index(g.section)) sec = n;
             else if (u16 n = named_at(addr)) sec = n;
             syms.push_back({g.name, 1, sec, addr, g.size});
         }
+        for (const auto& ns : m.host_data) syms.push_back({ns.name, 1, ShData, (*sd.glob_addr)[ns.global] + ns.offset, ns.size});
         for (const auto& ns : m.named_syms) {
             if (ns.global < 0 || usize(ns.global) >= m.globals.size() || !(*sd.glob_live)[usize(ns.global)]) continue;
             u64 addr = (*sd.glob_addr)[ns.global] + u64(ns.offset);
@@ -289,6 +298,8 @@ void fill_dynamic(
 [[gnu::always_inline]] static inline void mark_live(const LinkImage& img, const IR::Module& m, Vec<u8>& glob_live,
                                                    Vec<u8>& str_live) {
     Vec<i32> work;
+    for (const auto& s : m.host_data)
+        if (!exchange(glob_live[s.global], u8{1})) work.push_back(s.global);
     for (auto& r : img.relocs) {
         if (r.kind != RelocKind::Abs32 && r.kind != RelocKind::Rel32 && r.kind != RelocKind::TpOff32
             && r.kind != RelocKind::A64MovAbs32 && r.kind != RelocKind::ImageOff32
@@ -324,6 +335,8 @@ static bool tls_info(const Global& g) { return g.size == 40 && g.name == "__ftl_
 StartFixups start_fixups(const LinkImage& img, const IR::Module& m) {
     StartFixups need;
     if (!img.pie) return need;
+    if (any_of(m.globals, [](const Global& g) { return any_of(g.relocs, [](const auto& r) { return r.half; }); }))
+        fatal("assembly: the address of an object in a .long, which -pie does not allow: use .quad or link with -no-pie");
     Vec<u8> glob_live(m.globals.size(), 0), str_live(m.strings.size(), 0);
     mark_live(img, m, glob_live, str_live);
     for (usize i = 0; i < m.globals.size(); ++i) {
@@ -343,7 +356,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
     const StartFixups need = start_fixups(img, m);
     const u16 headers = u16(4 + img.pie + need.relocates() + 2 * need.relro + 3 * dynamic_loading);
     usize text_align = max<usize>(img.code_align, 16);
-    usize text_off = target_os_windows ? page : (64 + headers * 56 + text_align - 1) & ~(text_align - 1);
+    if (host_callable && text_align > page) fatal("--host-callable: a function is aligned to more than %d bytes", int(page));
+    usize text_off = host_callable ? usize(host_fns - fixed_image_base) : target_os_windows ? page : (64 + headers * 56 + text_align - 1) & ~(text_align - 1);
     usize text_end = text_off + img.code_size;
     const u64 segment_align = img.pie ? image_align(m) : page;
     auto next_segment = [&](u64 prev_end, usize off) {
@@ -480,7 +494,8 @@ void write_executable(const char* path, LinkImage& img, IR::Module& m) {
         for (auto& r : g.relocs) {
             u64 v = (r.global_index >= 0 ? glob_addr[r.global_index] : str_addr[r.string_index])
                 + u64(r.addend);
-            std::memcpy(image_at(glob_addr[i]) + r.offset, &v, 8);
+            if (r.half && v != u32(v)) fatal("data segment too large for a 32-bit address");
+            std::memcpy(image_at(glob_addr[i]) + r.offset, &v, r.half ? 4 : 8);
         }
     }
     if (tls_init)

@@ -454,7 +454,9 @@ Func* Parser::declare_func(u32 name, Type* ty, SrcLoc loc, Vec<Var*>& params) {
 
 void Parser::note_fn_view(Func* f, u32 sym, SrcLoc loc, bool first) {
     note_fn_place(sym, loc);
-    if (!view_filter_ || !cxx() || f->cls || in_runtime() || f->runtime || ((f->extern_c || f->c_linkage) && !decl_internal_)) return;
+    if (!view_filter_ || !cxx() || f->cls || in_runtime() || f->runtime || (f->c_linkage && !f->extern_c && !decl_internal_)) return;
+    // (A C function that replaces the library's is every file's.)
+    if (f->extern_c && !decl_internal_ && (!tu_main_lines_ || runtime_func(interner().name(sym)))) return;
     if (first && (depth() != 0 || class_body_depth_ || cur_class_)) return;
     if (FnPlace& p = fn_places_[sym]; p.unit != ~0u) {
         if (first) fn_pending_.push_back({f, p.pending}), p.pending = u32(fn_pending_.size());

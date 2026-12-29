@@ -1595,15 +1595,19 @@ template <class T> struct __ftl_vec_reverse_types {
 [[ftl::hooks(lib_vec_members = __ftl_vec_members)]];
 template <class T> struct __ftl_vec_members {
   T* __p;
-  long __n, __cap;
+  long __n, __cap;   // (what they count depends on the target: use these)
+  long __ct() const { return __ftl_vn((const __ftl_vec*)this, (long)sizeof(T)); }
+  long __room() const { return __ftl_vcap((const __ftl_vec*)this, (long)sizeof(T)); }
+  void __set_ct(long n) { __ftl_vset_n((__ftl_vec*)this, n, (long)sizeof(T)); }
+  void __set(T* p, long n, long cap) { __ftl_vset((__ftl_vec*)this, (char*)p, n, cap, (long)sizeof(T)); }
   void flip() requires is_same_v<T, bool> {
-    for (long k = 0; k < __n; k++) __p[k] = !__p[k];
+    for (long k = 0, n = __ct(); k < n; k++) __p[k] = !__p[k];
   }
   unsigned long max_size() const noexcept { return 0x7fffffffffffffffUL / sizeof(T); }
   allocator<T> get_allocator() const noexcept { return allocator<T>(); }
   void assign(unsigned long n, const T& x) {
     if (n > max_size()) throw length_error("cannot create std::vector larger than max_size()");
-    if ((long)n > __cap && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
+    if ((long)n > __room() && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     if constexpr (is_scalar_v<T> && sizeof(T) <= 16) {
       T c = x;
       __ftl_vec_assign_fill((__ftl_vec*)this, (long)n, (const char*)&c, (long)sizeof(T));
@@ -1642,28 +1646,28 @@ template <class T> struct __ftl_vec_members {
   }
   void reserve(unsigned long n) {
     if (n > max_size()) throw length_error("vector::reserve");
-    if ((long)n > __cap && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
+    if ((long)n > __room() && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     if constexpr (is_trivially_relocatable_v<T>) {
-      if ((long)n > __cap) __ftl_vec_set_capacity((__ftl_vec*)this, (long)n, (long)sizeof(T));
-    } else if ((long)n > __cap) {
-      __p = __realloc(__p, __n, __block((long)n));
-      __cap = (long)n;
+      if ((long)n > __room()) __ftl_vec_set_capacity((__ftl_vec*)this, (long)n, (long)sizeof(T));
+    } else if ((long)n > __room()) {
+      long k = __ct();
+      __set(__realloc(__p, k, __block((long)n)), k, (long)n);
     }
   }
   void __fresh(unsigned long n) {
-    if ((long)n <= __cap) return;
+    if ((long)n <= __room()) return;
     if (n > max_size()) throw length_error("cannot create std::vector larger than max_size()");
     if (n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     ::free(__p);
-    __p = nullptr, __cap = 0;
-    __p = __block((long)n);
-    __cap = (long)n;
+    __set(nullptr, 0, 0);
+    __set(__block((long)n), 0, (long)n);
   }
   T* erase(const T* f, const T* l) {
     long at = f - __p, n = l - f;
     if constexpr (!is_trivially_relocatable_v<T>) {
-      __ftl_vec_erase_mv(__p, __n, at, n);
-      __n -= n;
+      long k = __ct();
+      __ftl_vec_erase_mv(__p, k, at, n);
+      __set_ct(k - n);
     } else {
       if constexpr (!is_trivially_destructible_v<T>)
         __ftl_destroy_nx(__p + at, n);
@@ -1673,9 +1677,10 @@ template <class T> struct __ftl_vec_members {
   }
   T* erase(const T* pos) {
     if constexpr (is_nothrow_destructible_v<T>) return erase(pos, pos + 1);
-    long at = pos - __p;
-    for (long k = at; k + 1 < __n; k++) __p[k] = static_cast<T&&>(__p[k + 1]);
-    __p[--__n].~T();
+    long at = pos - __p, n = __ct();
+    for (long k = at; k + 1 < n; k++) __p[k] = static_cast<T&&>(__p[k + 1]);
+    __set_ct(--n);
+    __p[n].~T();
     return __p + at;
   }
   T* insert(const T* pos, const T& x) {
@@ -1697,11 +1702,12 @@ template <class T> struct __ftl_vec_members {
     return s;
   }
   T* insert(const T* pos, unsigned long n, const T& x) {
-    if (n > max_size() - (unsigned long)__n) throw length_error("vector::_M_fill_insert");
+    if (n > max_size() - (unsigned long)__ct()) throw length_error("vector::_M_fill_insert");
     long at = pos - __p;
     if constexpr (!is_trivially_relocatable_v<T>) {
-      if (n && __n + (long)n > __cap) {
-        long len = __n + (__n > (long)n ? __n : (long)n);
+      const long old = __ct();
+      if (n && old + (long)n > __room()) {
+        long len = old + (old > (long)n ? old : (long)n);
         T* d = __block(len);
         if constexpr (__make_nothrow<true>) {
           __make<true>(d + at, (long)n, &x);
@@ -1716,7 +1722,7 @@ template <class T> struct __ftl_vec_members {
         long i = 0;
         constexpr bool mv = is_nothrow_move_constructible_v<T> || !is_copy_constructible_v<T>;
         try {
-          for (; i < __n; i++)
+          for (; i < old; i++)
             if constexpr (mv) new (d + (i < at ? i : i + (long)n)) T(static_cast<T&&>(__p[i]));
             else new (d + (i < at ? i : i + (long)n)) T(static_cast<const T&>(__p[i]));
         } catch (...) {
@@ -1725,11 +1731,9 @@ template <class T> struct __ftl_vec_members {
           ::free(d);
           throw;
         }
-        __ftl_destroy_fwd(__p, __n);
+        __ftl_destroy_fwd(__p, old);
         ::free(__p);
-        __p = d;
-        __n += (long)n;
-        __cap = len;
+        __set(d, old + (long)n, len);
         return __p + at;
       }
     }
@@ -1755,7 +1759,7 @@ template <class T> struct __ftl_vec_members {
     return __p + at;
   }
   template <class R, enable_if_t<is_convertible_v<decltype(*__ftl_rb(declval<R&>())), T>, int> = 0> void append_range(R&& r) {
-    __insert_range(__p + __n, r, true_type());
+    __insert_range(__p + __ct(), r, true_type());
   }
   template <class R> void assign_range(R&& r) {
     if constexpr (is_same_v<decltype(__ftl_rb(r)), decltype(__ftl_re(r))>) {
@@ -1768,18 +1772,18 @@ template <class T> struct __ftl_vec_members {
   void resize(unsigned long n) {
     static_assert(is_default_constructible_v<T> && is_move_constructible_v<T>, "vector::resize: T is not DefaultInsertable and MoveInsertable");
     if (n > max_size()) throw length_error("vector::_M_default_append");
-    if ((long)n > __cap && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
+    if ((long)n > __room() && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     __resize<false>((long)n, nullptr);
   }
   void resize(unsigned long n, const T& x) {
     if (n > max_size()) throw length_error("vector::_M_fill_append");
-    if ((long)n > __cap && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
+    if ((long)n > __room() && n > (1UL << 30) / sizeof(T)) __ftl_alloc_guard((long)n, (long)sizeof(T));
     __resize<true>((long)n, &x);
   }
   template <bool Fill> void __resize(long n, const T* x) {
-    long o = __n;
+    long o = __ct();
     if constexpr (!is_trivially_relocatable_v<T>) {
-      if (n > __cap) {
+      if (n > __room()) {
         long cap = n < 2 * o ? 2 * o : n;
         T* d = __block(cap);
         if constexpr (__make_nothrow<Fill>) {
@@ -1792,16 +1796,14 @@ template <class T> struct __ftl_vec_members {
             throw;
           }
         }
-        __p = __realloc(__p, o, d, true, d + o, n - o);
-        __n = n;
-        __cap = cap;
+        __set(__realloc(__p, o, d, true, d + o, n - o), n, cap);
         return;
       }
     }
     if constexpr (!is_trivially_destructible_v<T>)
       if (n < o) __ftl_destroy_nx(__p + n, o - n);
     if constexpr (Fill) {
-      if (n > o && n <= __cap) {
+      if (n > o && n <= __room()) {
         __ftl_vec_resize_uninit((__ftl_vec*)this, n, (long)sizeof(T));
         __make_at<true>(o, n, x);
         return;
@@ -1824,7 +1826,7 @@ template <class T> struct __ftl_vec_members {
       try {
         __make<Fill>(__p + o, n - o, x);
       } catch (...) {
-        __n = o;
+        __set_ct(o);
         throw;
       }
     }
@@ -1851,18 +1853,22 @@ template <class T> struct __ftl_vec_members {
     }
   }
   void clear() noexcept {
-    __ftl_destroy_nx(__p, __n);
-    __n = 0;
+    __ftl_destroy_nx(__p, __ct());
+    __set_ct(0);
   }
-  void pop_back() noexcept { __ftl_destroy_nx(__p + --__n, 1); }
+  void pop_back() noexcept {
+    long n = __ct() - 1;
+    __set_ct(n);
+    __ftl_destroy_nx(__p + n, 1);
+  }
   void __ftl_shrink(long n) {
-    __ftl_destroy_fwd(__p + n, __n - n);
-    __n = n;
+    __ftl_destroy_fwd(__p + n, __ct() - n);
+    __set_ct(n);
   }
   template <class... A> T& emplace_back(A&&... a) {
     if constexpr (is_trivially_relocatable_v<T>) {
       if constexpr (!is_scalar_v<T> && sizeof(T) <= 65536)
-        if (__n == __cap && __n) {
+        if (__n == __cap && __ct()) {
           alignas(T) unsigned char t[sizeof(T)];
           ::new ((void*)t) T(static_cast<A&&>(a)...);
           T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, (long)sizeof(T));
@@ -1870,23 +1876,25 @@ template <class T> struct __ftl_vec_members {
           return *s;
         }
       T* s = (T*)__ftl_vec_push_slot((__ftl_vec*)this, (long)sizeof(T));
-      --__n;
+      const long k = __builtin_ftl_host_callable() ? (long)sizeof(T) : 1;
+      __n -= k;
       ::new ((void*)s) T(static_cast<A&&>(a)...);
-      ++__n;
+      __n += k;
       return *s;
     } else {
       char* np;
       T* s = (T*)__ftl_vecx_slot((__ftl_vec*)this, (long)sizeof(T), &np);
       ::new ((void*)s) T(static_cast<A&&>(a)...);
-      if (np) __realloc(__p, __n, (T*)np, false, s, 1);
-      __ftl_vecx_finish((__ftl_vec*)this, np);
+      if (np) __realloc(__p, __ct(), (T*)np, false, s, 1);
+      __ftl_vecx_finish((__ftl_vec*)this, np, (long)sizeof(T));
       return *s;
     }
   }
   template <class... A> T* emplace(const T* pos, A&&... a) {
-    if (pos == __p + __n && __n < __cap) {
-      ::new ((void*)(__p + __n)) T(static_cast<A&&>(a)...);
-      return __p + __n++;
+    if (long n = __ct(); pos == __p + n && __n < __cap) {
+      ::new ((void*)(__p + n)) T(static_cast<A&&>(a)...);
+      __set_ct(n + 1);
+      return __p + n;
     }
     if constexpr (sizeof...(A) == 1 && (is_same_v<remove_cvref_t<A>, T> && ...)) {
       return insert(pos, static_cast<A&&>(a)...);
