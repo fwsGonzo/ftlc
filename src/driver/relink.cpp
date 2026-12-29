@@ -430,8 +430,18 @@ bool leave(bool plugins) {
     if (here.opt->time_phases || here.opt->time_json) *here.t0 = begun, *here.t1 = Clock::now();
     return true;
 }
+// Tells the client how the link ended, which need not wait for what this process still does.
+void tell(int status) {
+    if (!Ftl::relinking || conn < 0) return;
+    std::fflush(nullptr);
+    fcntl(conn, F_SETFL, 0);
+    char end[2] = {'X', char(status)};
+    (void)!write(conn, end, 2);
+    close(conn), conn = -1;
+}
+
 int ended(int status) {
-    if (Ftl::relinking) std::exit(status);   // (the process has no other thread)
+    if (Ftl::relinking) tell(status), std::exit(status);   // (the process has no other thread)
     return status;
 }
 
@@ -647,6 +657,7 @@ void place(Ftl::ProgramFiles&) {}
 void before_parse(const Options&, IncludePlan&, const Vec<u8>&, Vec<Unit>&, const Ftl::LexResult&, Clock::time_point&, Clock::time_point&) {}
 int ended(int status) { return status; }
 bool keeps() { return false; }
+void tell(int) {}
 void parsed() {}
 
 #endif

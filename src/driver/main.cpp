@@ -3877,6 +3877,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         std::fprintf(stderr, "  %s%-18s %9.1f us%s\n", B, "total", total, R);
     }
     diag_summary();
+    Relink::tell(0);
     if (skip_teardown && !repl_worker && !cache_session && !std::getenv("FTLC_PROFILE")) {
         std::fflush(nullptr);
         _exit(0);
