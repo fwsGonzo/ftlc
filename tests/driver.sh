@@ -81,6 +81,10 @@ printf '#pragma once\n#include "sink.h"\nnamespace n {\ntemplate <class M> const
 printf '#include "sinkdef.h"\ntemplate struct n::Sink<int>;\n' > sink1.cpp
 printf '#include "sink.h"\n#include <memory>\nextern "C" int tp(int);\nint main() { auto s = std::make_shared<n::Sink<int>>(); s->set("abc"); return s->name().size() + tp(1) - 6; }\n' > sink2.cpp
 "$cc" -w sink1.cpp tp.c sink2.cpp -o sink 2> log && ./sink; check mixed-late-instance $? 0
+printf '#include <string.h>\nint posix_r(void) { char b[80]; int r = strerror_r(1, b, 80); return r || b[0] != 79; }\n' > err_posix.c
+printf '#define _GNU_SOURCE\n#include <string.h>\nint gnu_r(void) { char b[80]; char* s = strerror_r(9999, b, 80); return s != b; }\n' > err_gnu.c
+printf '#include <cstring>\nextern "C" int posix_r(); extern "C" int gnu_r();\nint main() { char b[80]; char* s = strerror_r(9999, b, 80); return posix_r() + gnu_r() + (s != b); }\n' > err.cpp
+"$cc" -w err.cpp err_posix.c err_gnu.c -o err 2> log && ./err; check mixed-strerror-r $? 0
 if command -v ar > /dev/null; then
     printf 'template <int W> struct Mach { Mach(); ~Mach(); int run(); };\n' > mach.h
     printf '#include "mach.h"\ntemplate <int W> Mach<W>::Mach() {}\ntemplate <int W> Mach<W>::~Mach() {}\ntemplate <int W> int Mach<W>::run() { return W; }\ntemplate struct Mach<8>;\n' > mach.cpp

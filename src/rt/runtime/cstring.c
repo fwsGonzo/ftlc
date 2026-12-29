@@ -767,7 +767,8 @@ char* strerror_r(int e, char* buf, unsigned long n) {
   strlcpy(buf, m, n);
   return buf;
 }
-#else
+#endif
+#ifndef __cplusplus
 int strerror_r(int e, char* buf, unsigned long n) {
   char* m = strerror(e);
   unsigned long len = strlcpy(buf, m, n);
