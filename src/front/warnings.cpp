@@ -1945,8 +1945,8 @@ void Parser::check_noexcept_moves() {
     for (auto& [st, range] : nx_classes_) {
         StructDef* sd = st->sd;
         if (!Types::has_vector(st) || !sd->bases.empty() || sd->sm.del(SmCopyCtor)) continue;
-        for (const Field& f : sd->fields)
-            if (!nothrow_move_type(f.ty) || f.init_throws || (f.init && !no_throw(f.init))) goto next_class;
+        for (Field& f : sd->fields)
+            if (!nothrow_move_type(f.ty) || init_may_throw(f, st)) goto next_class;
         {
             usize from = range.first, to = range.second;
             u32 cn = sd->name;

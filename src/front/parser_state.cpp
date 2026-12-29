@@ -166,6 +166,7 @@ Parser::SavedState Parser::enter_template(u32 ns) {
     no_odr_use_fn_ = nullptr;
     push_floor_scope();
     fn_ = nullptr;
+    decl_rights_ = {};
     cur_ns_ = ns;
     return s;
 }
@@ -310,6 +311,19 @@ u32 Parser::ranges_name(usize k, usize* len) const {
     return mapped;
 }
 
+void Parser::rename_range(const RangeName& r) {
+    const bool call = peek(1).kind == Tok::LParen || peek(1).kind == Tok::Lt;
+    rename_here(peek(), call ? r.call : r.mapped);
+}
+
+// name in ns::name, where `namespace ns { using std::ranges::name; }`.
+[[gnu::noinline]] bool Parser::range_member_rename(u32 ns) {
+    if (in_runtime() || peek().kind != Tok::Ident || toks_[pos_ - 1].kind != Tok::ColonColon) return false;
+    for (const RangeName& r : range_names_)
+        if (r.sym == peek().sym && r.ns == ns && !r.depth && !lookup_in(ns, r.sym)) return rename_range(r), true;
+    return false;
+}
+
 u32 Parser::ranges_callee(u32 sym, u32 mapped) {
     if (!interner().name(mapped).starts_with("__ranges_obj_")) return mapped;
     i64 m = interner().find("__ranges_" + String(interner().name(sym)));
@@ -349,8 +363,7 @@ u32 Parser::ranges_callee(u32 sym, u32 mapped) {
     for (usize i = range_names_.size(); i-- > 0;)
         if (range_names_[i].sym == peek().sym && visible(range_names_[i].ns)
             && !(range_names_[i].depth == 0 && member())) {
-            rename_here(peek(), peek(1).kind == Tok::LParen ? range_names_[i].call : range_names_[i].mapped);
-            return;
+            return rename_range(range_names_[i]);
         }
     if (range_usings_.empty() || member()) return;
     StringView n = interner().name(peek().sym);
