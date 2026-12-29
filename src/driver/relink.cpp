@@ -272,6 +272,7 @@ void start_over() {
     Ftl::front_end_cache_group(false);
     Ftl::reset_cell_diagnostics();
     Ftl::diag_ctx = {};
+    Ftl::diag_capture(nullptr), Ftl::Track::recorder = nullptr, Ftl::Backend::func_code_cache = nullptr, cache_session = nullptr;
     Ftl::Types::struct_display = nullptr, Ftl::Types::enum_display = nullptr;
     Ftl::lex_options = {};
     Ftl::parse_setup = {};
@@ -307,6 +308,7 @@ String compiled_as(Unit& u) {
 const char* take_changes() {
     IncludePlan& plan = *here.plan;
     Vec<Unit>& units = *here.units;
+    if (cache_session) cache_session->go_on();
     auto [argc, argv] = expand_response_files(given_argc, given_argv);
     expanded(argc, argv);
 
@@ -314,7 +316,7 @@ const char* take_changes() {
     for (auto& [file, hash] : header_hashes) {
         if (!touched(file)) continue;
         if (!file_exists(file)) return "a header is gone";
-        if (u64 is = Ftl::fnv1a(read_file(file.c_str())); is != hash) hash = is, headers.push_back(file);
+        if (u64 is = Ftl::fnv1a(read_file(file.c_str())); is != hash) hash = is, headers.push_back(file), Ftl::Track::probe(file);
     }
     std::ranges::sort(headers);
     for (usize f = plan.head_lines.size(); f < plan.paths.size(); ++f)
@@ -333,6 +335,7 @@ const char* take_changes() {
         struct stat st;
         if (stat(r.path.c_str(), &st) != 0) return "an object is gone";
         if (!r.thin && same_file(st, r.was)) continue;
+        Ftl::Track::probe(r.path);
         Vec<Unit> now;
         read_objects(r.path.c_str(), now, r.runtime);
         if (now.size() != r.count) return "an archive has other members";

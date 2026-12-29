@@ -35,6 +35,7 @@ inline String stat_sig(const char* path, bool settled) {
 
 struct Recorder {
     std::mutex mu;
+    bool again = false;   // the inputs of an earlier link are noted, and those that changed are read again
     Vec<Entry> entries;
     UnorderedMap<String, usize> index;
     const char* uncacheable = nullptr;
@@ -52,6 +53,7 @@ inline void add(Kind k, StringView path, String value) {
     key += path;
     auto [it, fresh] = r->index.try_emplace(std::move(key), r->entries.size());
     if (fresh) r->entries.push_back({k, String(path), std::move(value)});
+    else if (r->again) r->entries[it->second].value = std::move(value);
     else if (r->entries[it->second].value != value && !r->uncacheable)
         r->uncacheable = "an input changed while it was read";
 }

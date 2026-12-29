@@ -96,8 +96,9 @@ goes on from there, if only files changed that also changed lately: it reads and
   again. It still parses only those that changed lately.
 - The process holds as much memory as the parser did: gigabytes for a program of a thousand files. It ends after an hour
   without a link, or within seconds when less than an eighth of the memory is available or `ftlc` is replaced.
-- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on. With `--cache`, and for programs
-  that use plugins, it is off.
+- It works with `--cache` too: a link that was done before is copied from the cache, and others go on from the process.
+- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on. For programs that use plugins it
+  is off.
 
 ## Language and target
 

@@ -2,17 +2,18 @@
 # Usage: tests/relink.sh <ftlc> [dir...]: links that go on from the parsed files of the last one (src/driver/relink.cpp).
 # For each file of each program in tests/multi: change it twice. The second link has to go on from the first one's
 # files, and write the bytes of a link from the start. The program has to do what it does after the first link of all,
-# which keeps the order of the files. Then other changes.
+# which keeps the order of the files. Then other changes, without and with a build cache.
 set -u
 cc=$(realpath "$1") || exit 2; shift
 here=$(realpath "$(dirname "$0")")
 unset ${!FTLC_@}
 # What else can change. Each case: a change, and how the link after it has to go on: "read only" the changed files,
 # "read again" all of them, or "-": it may start over.
-if [ "${relink_one:-}" ] && [[ $1 = cases ]]; then
+if [ "${relink_one:-}" ] && [[ $1 = cases* ]]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     mkdir -m 700 "$tmp/run" "$tmp/p" && cd "$tmp/p" || exit 2
     export XDG_RUNTIME_DIR=$tmp/run FTLC_RELINK=test
+    [ "$1" = cases ] || export FTLC_CACHE=1 FTLC_CACHE_DIR=$tmp/cache
     mkdir lib
     cat > both.h <<< $'#pragma once\n#include <vector>\n#ifdef EXTRA\ninline int extra() { return 100; }\n#else\ninline int extra() { return 1; }\n#endif\nstruct V { std::vector<int> v; int sum() const { int s = 0; for (int x : v) s += x; return s; } };'
     cat > late.h <<< $'#pragma once\ninline const char* late() { return "late 0"; }\ntemplate <class T> T twice(T x) { return x * 2; }'
@@ -34,7 +35,7 @@ if [ "${relink_one:-}" ] && [[ $1 = cases ]]; then
     check() {   # name, how
         link log; rc=$?; cp out resumed 2> /dev/null
         if [ "$2" != - ] && ! grep -q "$2" log; then echo "FAIL $n: $1: not '$2': $(grep relink: log | head -2 | tr '\n' ' ')"; fi
-        rm -rf "$tmp/run/ftlc/"*.sock; "$cc" -w a.o e.o b.o c.o d.o lib.a -o out > log2 2>&1; rc2=$?
+        rm -rf "$tmp/run/ftlc/"*.sock; rm -rf "$tmp/cache"; "$cc" -w a.o e.o b.o c.o d.o lib.a -o out > log2 2>&1; rc2=$?
         timeout 10 ./out > ran 2>&1; timeout 10 ./resumed > ran2 2>&1
         if [ $rc != $rc2 ]; then echo "FAIL $n: $1: status $rc and $rc2 ($(head -2 log | tr '\n' ' '))"
         elif [ $rc = 0 ] && ! cmp -s ran ran2; then echo "FAIL $n: $1: the program does something else"
@@ -57,6 +58,11 @@ if [ "${relink_one:-}" ] && [[ $1 = cases ]]; then
     sed -i 's/x + 40/x + 41/' lib/m1.cpp; archive; check "a member of an archive" -
     sed -i 's/x + extra/x * extra/' e.cpp; build e.cpp; check "a file that is not among the last" -
     echo 'int nowhere(int); int nw = nowhere(1);' >> b.cpp; build b.cpp; check "a name that nothing defines" -
+    if [ "$1" != cases ]; then
+        sed -i '/nowhere/d; $d' b.cpp; build b.cpp; link log; cp out was; echo 'int q = 1;' >> b.cpp; build b.cpp; link log
+        sed -i '$d' b.cpp; build b.cpp; link log
+        if grep -q 'went on' log; then echo "FAIL $n: a link that was done before ran again"; elif cmp -s out was; then echo "ok $n: a link that was done before"; else echo "FAIL $n: a link that was done before: other bytes"; fi
+    fi
     exit 0
 fi
 if [ "${relink_one:-}" ]; then
@@ -90,7 +96,7 @@ if [ "${relink_one:-}" ]; then
     done
     exit 0
 fi
-[ $# -gt 0 ] || set -- cases "$here"/multi/*/
+[ $# -gt 0 ] || set -- cases cases+cache "$here"/multi/*/
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 relink_one=1 xargs -d '\n' -P "$((($(nproc) + 3) / 4))" -n 1 "$0" "$cc" < <(printf '%s\n' "$@") > "$log" 2>&1
 grep -v '^ok' "$log"

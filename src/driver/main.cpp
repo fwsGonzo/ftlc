@@ -10,6 +10,7 @@
 #include <poll.h>
 #endif
 #include <signal.h>
+#include <thread>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -3013,6 +3014,26 @@ struct CacheSession {
     Ftl::BuildCache::Result result;
     bool storable = true;
     void inputs_done() { Ftl::Track::recorder = nullptr; }
+    String pack_path;
+    void read_pack() {
+        funcs.old.clear();
+        if (Ftl::read_regular_file(pack_path, pack) && !Ftl::BuildCache::decode_pack(pack, funcs.old)) {
+            funcs.old.clear();
+            unlink(pack_path.c_str());
+        } else if (!pack.empty()) {
+            Ftl::BuildCache::touch(pack_path);
+        }
+    }
+    // For a link that goes on from the state of an earlier one.
+    void go_on() {
+        rec.again = true;
+        pack_reader = std::thread([this] { read_pack(); });
+    }
+    std::thread pack_reader;
+    void pack_ready() {
+        if (pack_reader.joinable()) pack_reader.join();
+    }
+    ~CacheSession() { pack_ready(); }   // (a link that fails exits before it needs the pack)
     void wrote(char kind, const String& path, String&& bytes) {
         if (kind == 'x') {
             struct stat st;
@@ -3695,6 +3716,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         exe.memo_on = memo.image || !memo.record.empty() || !memo.disk.empty() || pack;
         exe.memo_all = !memo.disk.empty() || pack;
     }
+    if (cache_session) cache_session->pack_ready();
     if (facts) IR::Facts::on = true, IR::Facts::begin(mod);
     IR::optimize(mod, opt.opt_level, opt.emit_ir ? nullptr : &exe);
     if (exe.memo_on && memo.verify)
@@ -4053,7 +4075,7 @@ int main_on_large_stack(int argc, char** argv) {
         opt.dep_target = make_quote(source_stem(opt.input) + ".o");
     BuildCache::Config cache_cfg = BuildCache::config(cache_flag);
     Hash128 key, pack_key;
-    if (cache_cfg.enabled && cache_key(opt, argc, argv, cache_cfg, key, pack_key)) {
+    if (cache_cfg.enabled && !relinking && cache_key(opt, argc, argv, cache_cfg, key, pack_key)) {
         static CacheSession session;
         session.key = key;
         BuildCache::Result hit;
@@ -4061,15 +4083,10 @@ int main_on_large_stack(int argc, char** argv) {
             BuildCache::count_outcome(cache_cfg, 0);
             return replay(hit);
         }
+        if (int status = Relink::start(opt); status >= 0) return status;
         cache_session = &session;
-        String pack_path = BuildCache::entry_path(cache_cfg, 'p', pack_key);
-        if (Ftl::read_regular_file(pack_path, session.pack)
-            && !BuildCache::decode_pack(session.pack, session.funcs.old)) {
-            session.funcs.old.clear();
-            unlink(pack_path.c_str());
-        } else if (!session.pack.empty()) {
-            BuildCache::touch(pack_path);
-        }
+        session.pack_path = BuildCache::entry_path(cache_cfg, 'p', pack_key);
+        session.read_pack();
         session.funcs.salt = BuildCache::build_id(cache_cfg);
         const char* verify = std::getenv("FTLC_CACHE_VERIFY");
         session.funcs.verify = verify && *verify && std::strcmp(verify, "0") != 0;
@@ -4077,12 +4094,13 @@ int main_on_large_stack(int argc, char** argv) {
         Track::recorder = &session.rec;
         diag_capture(&session.result.err);
         int status = compile_main(opt);
+        Relink::tell(status);
         diag_capture(nullptr);
         Track::recorder = nullptr;
         Backend::func_code_cache = nullptr;
         if (status == 0 && !session.funcs.fresh.empty()) {
             if (session.funcs.misses.load() || session.funcs.old.empty())
-                BuildCache::put_atomic(pack_path, BuildCache::encode_pack(session.funcs.fresh));
+                BuildCache::put_atomic(session.pack_path, BuildCache::encode_pack(session.funcs.fresh));
             if (session.funcs.verify)
                 std::fprintf(stderr, "function code cache: %zu reused (verified), %zu generated\n",
                              session.funcs.hits.load(), session.funcs.misses.load());
@@ -4093,9 +4111,9 @@ int main_on_large_stack(int argc, char** argv) {
         } else {
             BuildCache::count_outcome(cache_cfg, 2);
         }
-        return status;
+        return Relink::ended(status);
     }
-    if (int status = cache_cfg.enabled ? -1 : Relink::start(opt); status >= 0) return status;
+    if (int status = Relink::start(opt); status >= 0) return status;
     return Relink::ended(compile_main(opt));
 }
 
