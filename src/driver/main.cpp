@@ -3001,6 +3001,11 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
     UnorderedMap<StringView, usize> member_of;
     for (usize m = 0; m < dropped_members.size(); ++m)
         lines(dropped_members[m].first, [&](StringView n) { member_of.try_emplace(n, m); });
+    // (nearly always no member has any of the names)
+    if (none_of(undefined, [&](const Ftl::IR::UndefinedUse& u) {
+            return member_of.contains(Ftl::interner().name(u.fn->name)) || member_of.contains(Ftl::Types::signature(u.fn));
+        }))
+        return;
     StringSet defined;
     for (const Ftl::Func* f : prog.funcs)
         if (f->body) defined.insert(String(Ftl::interner().name(f->name))), defined.insert(Ftl::Types::signature(f));
