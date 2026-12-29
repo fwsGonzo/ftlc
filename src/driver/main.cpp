@@ -838,7 +838,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]semantic-interposition"}, {"-f[no-]function-sections"}, {"-f[no-]data-sections"}, {"-fuse-ld=*"},
     {"-flto-partition=*"}, {"-fno-gnu-unique"}, {"-f[no-]merge-constants"}, {"-f[no-]merge-all-constants"},
     {"-funroll-loops"}, {"-funroll-all-loops"}, {"-f[no-]tree-vectorize"}, {"-f[no-]tree-loop-vectorize"},
-    {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]ipa-*"},
+    {"-f[no-]tree-slp-vectorize"}, {"-f[no-]inline"}, {"-f[no-]inline-*"}, {"-f[no-]builtin-*"}, {"-f[no-]ipa-*"},
     {"-f[no-]omit-frame-pointer"}, {"-f[no-]optimize-sibling-calls"}, {"-fstrength-reduce"},
     {"-f[no-]tree-loop-distribute-patterns"}, {"-f[no-]schedule-insns"}, {"-f[no-]schedule-insns2"},
     {"-f[no-]prefetch-loop-arrays"}, {"-f[no-]peel-loops"}, {"-fvect-cost-model=*"}, {"-fsimd-cost-model=*"},

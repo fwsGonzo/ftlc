@@ -953,7 +953,7 @@ struct RvAssembler {
             return out.append(usize(n), char(fill)), true;
         }
         static constexpr StringView ignored[] = {".globl", ".global", ".local", ".weak", ".hidden", ".type", ".size", ".text",
-                                                 ".attribute", ".file", ".loc", ".ident", ".variant_cc"};
+                                                 ".attribute", ".file", ".loc", ".ident", ".variant_cc", ".func", ".endfunc"};
         if (contains(ignored, d) || d.starts_with(".cfi_")) return true;
         return fail("directive '" + String(d) + "'");
     }

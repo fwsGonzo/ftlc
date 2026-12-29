@@ -7771,6 +7771,7 @@ bool Parser::find_field_any(Type* cls, u32 name) {
 }
 
 void Parser::out_of_class_body(Type* cls, u32 name, Type* fty, Vec<Var*>& params, usize decl_from, bool is_inline) {
+    Override own_ns(decl_ns_, -1);
     Func* target = nullptr;
     bool exact = false;
     ParamCv pcv = param_cv(fty, params);

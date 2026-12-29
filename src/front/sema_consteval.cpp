@@ -2397,8 +2397,13 @@ struct ConstEval {
     }
 
     static bool replaced_alloc(const Func* f) {
-        return f->constexpr_kind == 1 && !f->cls && f->runtime == false
-            && (interner().name(f->name) == "operator new" || interner().name(f->name) == "operator delete");
+        if (f->constexpr_kind != 1 || f->cls) return false;
+        StringView n = interner().name(f->name);
+        if (n == "operator new" || n == "operator delete") return !f->runtime;
+        // A C library's function that the program declares itself is still the builtin.
+        const auto& p = f->ty->params;
+        return !f->ns && ((n == "strlen" && p.size() == 1) || ((n == "memcmp" || n == "memchr") && p.size() == 3))
+            && p[0]->kind == TypeKind::Ptr;
     }
     i64 call(Expr* e) {
         Func* f = e->fn;

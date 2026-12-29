@@ -3955,6 +3955,7 @@ class Parser : TokenCursor, ParseState, SoftState {
         return k;
     }
     bool elaborated_template_id(usize k) const;
+    bool elaborated_return_type();
     usize initializer_end(usize k);
     usize template_args_end(usize k);
     void skip_requires_clause();

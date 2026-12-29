@@ -729,14 +729,14 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                 continue;
             case Tok::KwStruct:
             case Tok::KwClass:
-                if (elaborated_template_id(pos_)) {
+                if (elaborated_template_id(pos_) || elaborated_return_type()) {
                     next();
                     continue;
                 }
                 base = struct_spec();
                 continue;
             case Tok::KwEnum: {
-                if (cxx() && peek(1).kind == Tok::ColonColon) {
+                if (cxx() && (peek(1).kind == Tok::ColonColon || elaborated_return_type())) {
                     next();
                     continue;
                 }
@@ -773,6 +773,10 @@ DeclSpec Parser::decl_spec_impl(Type* base, bool is_const) {
                     }
                 } else {
                 if (n == "union" && !base && !lookup(t.sym)) {
+                    if (elaborated_return_type()) {
+                        next();
+                        continue;
+                    }
                     base = struct_spec();
                     continue;
                 }
@@ -1434,6 +1438,16 @@ bool Parser::elaborated_template_id(usize k) const {
     if (t == Tok::Ident) return toks_[e].sym != S_final;
     return t == Tok::Star || t == Tok::Amp || t == Tok::AmpAmp || t == Tok::LParen || t == Tok::RParen
         || t == Tok::Comma || t == Tok::Gt;
+}
+
+// auto f() -> struct S {: the brace opens the body of the function, not of S.
+bool Parser::elaborated_return_type() {
+    if (!cxx() || pos_ == 0) return false;
+    usize k = pos_ - 1;
+    while (k && (toks_[k].kind == Tok::KwConst || toks_[k].kind == Tok::KwVolatile)) --k;
+    if (toks_[k].kind != Tok::Arrow) return false;
+    k = past_qualifier_ids(pos_ + 1 + (peek(1).kind == Tok::ColonColon));
+    return toks_[k].kind == Tok::Ident && toks_[k + 1].kind == Tok::LBrace && is_type_start(1);
 }
 
 // A class defined in a class template: an instance declares it, and defines it when something needs it complete.
@@ -4621,6 +4635,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
             push_scope();
             Type* qc = cxx() && params && qual_class_ && qual_class_->is_struct() && qual_class_->sd ? qual_class_ : nullptr;
             if (qc) enter_class_scope(qc), cur_ns_ = decl_ns_ >= 0 ? u32(decl_ns_) : qc->sd->ns;
+            // (The declarator-id names a namespace's function: its trailing return type is looked up there.)
             else if (ns_scope) cur_ns_ = u32(decl_ns_);
             if (params)
                 for (Var* p : *params)
@@ -4647,11 +4662,7 @@ Type* Parser::declarator(Type* base, u32* name, Vec<Var*>* params, bool direct_i
             if (!cur_class_ && this_var_ && this_var_->ty->base == cls) cur_class_ = cls;
             Var* sv_xobj = explicit_this_;
             usize sv_nx_at = exchange(nx_defer_at_, 0);
-            {
-                // (The declarator-id names a namespace's function: its trailing return type is looked up there.)
-                Override in_ns(cur_ns_, cxx() && params && decl_ns_ >= 0 ? u32(decl_ns_) : cur_ns_);
-                ret = type_name();
-            }
+            ret = type_name();
             nx_defer_at_ = sv_nx_at, nx_defer_ty_ = nullptr;
             if (ret->cv && ret->is_scalar()) ret = Types::unqual(ret);
             explicit_this_ = sv_xobj;
@@ -7329,6 +7340,8 @@ Type* Parser::evaluated_with_size(Type* t, Expr* e) {
 }
 
 void Parser::function_body(Func* f, Vec<Var*>& params) {
+    // (templates instantiated from here have a namespace of their own)
+    Override own_ns(decl_ns_, -1);
     if (!f->def_loc.line) f->def_loc = peek().loc();
     if (f->runtime && !in_runtime()) f->user_def = true;
     if (!f->cls && !in_runtime() && interner().name(f->name) == "malloc") user_malloc_ = true;

@@ -910,6 +910,7 @@ template <class F, class... A> string __ftl_format_rt(const F& f, const A&... a)
 template <class F, class... A> requires __ftl_fmt_strlike<F> string format(const F& f, const A&... a) {
   return vformat(__ftl_fmt_sv(f), make_format_args(a...));
 }
+//@section print
 template <class F, class... A> requires __ftl_fmt_strlike<F> void print(const F& f, const A&... a) {
   string s = vformat(__ftl_fmt_sv(f), make_format_args(a...));
   __ftl_put_str(s.data(), (long)s.size());
@@ -941,6 +942,7 @@ template <class F, class... A> requires __ftl_fmt_strlike<F> void println(ostrea
 inline void println(ostream& os) { os.put('\n'); }
 inline void vprint_unicode(ostream& os, string_view f, format_args a) { __ftl_print_os(os, vformat(f, a), 0); }
 inline void vprint_nonunicode(ostream& os, string_view f, format_args a) { __ftl_print_os(os, vformat(f, a), 0); }
+//@section format print
 template <class F, class... A> requires __ftl_fmt_strlike<F> unsigned long formatted_size(const F& f, const A&... a) {
   return vformat(__ftl_fmt_sv(f), make_format_args(a...)).size();
 }
@@ -968,6 +970,7 @@ template <class O> format_to_n_result<O> __ftl_fmt_n_result(O o, long n, long si
 }
 template <class O> O vformat_to(O o, string_view fmt, const format_args& args) { return __ftl_fmt_put(static_cast<O&&>(o), vformat(fmt, args)); }
 template <class O> O vformat_to(O o, const locale&, string_view fmt, const format_args& args) { return vformat_to(static_cast<O&&>(o), fmt, args); }
+//@section print
 inline void vprint_unicode(FILE* fp, string_view fmt, const format_args& args) { __ftl_print_to(fp, vformat(fmt, args), 0); }
 inline void vprint_nonunicode(FILE* fp, string_view fmt, const format_args& args) { __ftl_print_to(fp, vformat(fmt, args), 0); }
 inline void vprint_unicode(string_view fmt, const format_args& args) { vprint_unicode(stdout, fmt, args); }

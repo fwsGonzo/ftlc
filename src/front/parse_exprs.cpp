@@ -2095,7 +2095,11 @@ Expr* Parser::finish_cast(Type* t, Expr* v, SrcLoc loc) {
         && (!(v->ty->is_class() && v->ty->sd == t->sd) || (v->is_lvalue() && !in_runtime() && !is_rt_scalar(t)))) {
         Var* tmp = prvalue_temp(t, loc);
         Vec<Expr*> args{v};
-        if (Expr* c = construct(t, var_ref(tmp, loc), args, loc)) {
+        Expr* c = construct(t, var_ref(tmp, loc), args, loc);
+        // An aggregate from its base, as T(v) does.
+        if (!c && v->ty->is_class() && t->sd && v->ty->sd != t->sd && is_base_of(v->ty, t, nullptr) && !class_conversion(v, t, true))
+            c = aggregate_init(var_ref(tmp, loc), paren_list(args, loc));
+        if (c) {
             temp_dtor(tmp);
             return comma(c, var_ref(tmp, loc));
         }
