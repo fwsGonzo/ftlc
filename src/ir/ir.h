@@ -885,7 +885,7 @@ struct Module {
         Vec<u32> order;
         for (usize i = 0; i < strings.size(); ++i)
             if (live[i]) order.push_back(u32(i));
-        auto rank = [&](u32 i) { return i < string_ranks.size() ? string_ranks[i] : u64{1} << 32 | i; };
+        auto rank = [&](u32 i) { return i < string_ranks.size() ? string_ranks[i] : u64{5} << 40 | i; };
         if (!string_ranks.empty()) std::ranges::stable_sort(order, {}, rank);
         return order;
     }

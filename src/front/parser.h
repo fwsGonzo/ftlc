@@ -25,12 +25,15 @@ struct ParseSetup {
 };
 extern ParseSetup parse_setup;
 
+struct ChangedUnits;
 // A link that keeps, or goes on from, what an earlier one had parsed before the units that change. See driver/relink.cpp.
 struct ParseCheckpoint {
     usize unit = 0;           // the first unit that can differ in the next link (0: none)
     u32 line = 0;             // where its text begins
     void* parser = nullptr;   // the parser that stands before that unit
-    void (*leave)(bool plugins) = nullptr;
+    // Forks. True in a process that links again, when `changed` has the units from `unit` on.
+    bool (*leave)(bool plugins) = nullptr;
+    ChangedUnits* changed = nullptr;
     void (*accept)() = nullptr;
     void (*decline)(const char* why) = nullptr;   // (does not return)
 };

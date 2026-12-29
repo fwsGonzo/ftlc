@@ -73,10 +73,91 @@ static bool uses_plugins(const LexResult& lx) {
 }
 
 void Parser::leave_checkpoint() {
-    parse_checkpoint.unit = 0;
+    const usize unit = exchange(parse_checkpoint.unit, 0);
     parse_checkpoint.parser = this;
-    parse_checkpoint.leave(uses_plugins(lx_) || view_on_);
+    const bool changed = parse_checkpoint.leave(uses_plugins(lx_) || view_on_);
     parse_checkpoint.parser = nullptr;
+    if (changed) take_changed(*parse_checkpoint.changed, unit);
+}
+
+// The tokens from here on are those of the changed units: they stand where a link of the whole program has them.
+void Parser::take_changed(ChangedUnits& c, usize unit) {
+    LexResult& lx = c.lx;
+    const usize at = kept_program.at;
+    const ParseSetup setup = parse_setup;
+    Vec<u8> langs;
+    if (unit_langs_) langs.assign(unit_langs_->begin() + isize(unit), unit_langs_->end()), parse_setup.unit_langs = &langs;
+    parse_setup.c_lib_begin = parse_setup.c_lib_end = 0;
+    const bool cxx = lib_cxx_ || prog_.cxx;
+    lx.marks.words = LexResult::WordsAll;
+    strip_attributes(lx, 0, cxx);
+    Parser& now = *new Parser(lx, 0, cxx);   // for what its constructor finds in the tokens
+    parse_setup = setup;
+    const usize n = now.prog_end_;
+    auto decline = parse_checkpoint.decline;
+    if (at != pos_) decline("internal: the parser does not stand where the changed files begin");
+    if (n >= prog_end_ - at) decline("the changed files got much longer");
+    if (uses_plugins(lx) || any_of(std::span(lx.tokens).first(n), [](const Token& t) { return t.kind == Tok::PluginLit; }))
+        decline("a changed file uses a plugin");
+    if (now.has_exc_ != has_exc_ && (now.has_exc_ || exc_at_ >= at)) decline("the changed files begin or stop using exceptions");
+    if (now.has_coro_ != has_coro_ && (now.has_coro_ || coro_at_ >= at)) decline("the changed files begin or stop using coroutines");
+    if (now.has_op_co_await_ != has_op_co_await_ || (now.contract_words_ && !contract_words_) || (lx.sections && !lx_.sections))
+        decline("a changed file uses what no file did");
+    parse_checkpoint.accept();
+
+    // The strings keep their numbers, and the new ones come last.
+    Vec<u64>& rank = prog_.string_ranks;
+    rank = std::move(c.ranks);
+    rank.resize(lx_.strings.size());
+    UnorderedMap<u32, u32> moved;
+    auto string_here = [&](u32 s) {
+        if (s < c.old_strings) return c.string_of(s);
+        auto [it, fresh] = moved.try_emplace(s, u32(lx_.strings.size()));
+        const usize k = s - c.old_strings;
+        if (fresh) lx_.strings.push_back(lx.strings[s]), rank.push_back(k < c.new_ranks.size() ? c.new_ranks[k] : u64{9} << 39 | s);
+        return it->second;
+    };
+    for (usize k = 0; k < n; ++k) {
+        Token t = lx.tokens[k];
+        if (t.kind == Tok::StrLit || t.kind == Tok::PPNumber || t.kind == Tok::EmbedLit) t.str = string_here(t.str);
+        if (t.spelling) t.spelling = string_here(t.spelling - 1) + 1;
+        toks_[at + k] = t;
+    }
+    std::fill(toks_.begin() + at + n, toks_.begin() + prog_end_, Token(lx.tokens.back()));
+
+    take_attributes(lx, 0, at);
+    for (const auto& [key, v] : lx.asm_regs) lx_.asm_regs[key] = v;   // (the lines of the changed units are new)
+    for (const auto& [key, v] : lx.asm_labels) lx_.asm_labels[key] = v;
+    std::erase_if(lx_.weak_vars, [&](u64 key) { return key >> 32 >= unit; });
+    lx_.weak_vars.insert(lx.weak_vars.begin(), lx.weak_vars.end());
+    lx_.line_marks.insert(lx_.line_marks.end(), lx.line_marks.begin(), lx.line_marks.end());
+    lx_.may_alias |= lx.may_alias;
+    if (!unit_starts_.empty()) {
+        unit_starts_.resize(unit);
+        for (usize s : now.unit_starts_) unit_starts_.push_back(at + s);
+    }
+    if (table_.size() < now.table_.size()) table_.resize(now.table_.size());
+    weak_attrs_seen_ = SIZE_MAX, unit_end_of_ = 0, peek_lim_ = 0, straight_tok_ = nullptr;
+    marks_filed_ = 0, marks_by_file_.clear();
+}
+
+// The attributes of the tokens from `from` in lx on, which are at `at` here.
+void Parser::take_attributes(const LexResult& lx, usize from, usize at) {
+    // (attr_msg_ and class_msg_ point into the texts)
+    auto* texts = new Vec<String>(std::move(lx_.attr_texts));
+    lx_.attr_texts = Vec<String>(texts->begin(), texts->end());
+    Vec<LexResult::AttrRec> attrs;
+    for (const LexResult::AttrRec& r : lx_.attrs)
+        if (r.at < at) attrs.push_back(r);
+    for (LexResult::AttrRec r : lx.attrs) {
+        if (r.at < from) continue;
+        r.at = u32(r.at - from + at);
+        if (r.msg) lx_.attr_texts.push_back(lx.attr_texts[r.msg - 1]), r.msg = u32(lx_.attr_texts.size());
+        attrs.push_back(r);
+    }
+    for (const LexResult::AttrRec& r : lx_.attrs)
+        if (r.at >= prog_end_) attrs.push_back(r);
+    lx_.attrs.swap(attrs);
 }
 
 // Entries that this link has and the kept one did not, and the other way around. The parser may have dropped some.
@@ -102,7 +183,7 @@ Program Parser::resume(Parser& now, const Checkpoint& was, const Checkpoint& is)
     usize library = 0;
     if (auto* load = static_cast<const LibraryLoad*>(lx_.lib_load))
         for (const LibraryLoad::Seg& g : load->segs) library = max<usize>(library, g.str_base + g.nstr);
-    for (usize s = 0; s < rank.size(); ++s) rank[s] = s < library ? s : u64{1} << 32 | s;
+    for (usize s = 0; s < rank.size(); ++s) rank[s] = s < library ? s : u64{1} << 40 | s;
     for (usize k = 0; k < at; ++k)
         if (toks_[k].kind == Tok::StrLit && lx.tokens[k].kind == Tok::StrLit) rank[toks_[k].str] = lx.tokens[k].str;
     UnorderedMap<u32, u32> moved;
@@ -120,20 +201,7 @@ Program Parser::resume(Parser& now, const Checkpoint& was, const Checkpoint& is)
     std::fill(toks_.begin() + at + n, toks_.begin() + prog_end_, Token(lx.tokens.back()));
     Vec<Token>().swap(lx.tokens);
 
-    // (attr_msg_ and class_msg_ point into the texts)
-    auto* texts = new Vec<String>(std::move(lx_.attr_texts));
-    lx_.attr_texts = Vec<String>(texts->begin(), texts->end());
-    Vec<LexResult::AttrRec> attrs;
-    for (const LexResult::AttrRec& r : lx_.attrs)
-        if (r.at < at) attrs.push_back(r);
-    for (LexResult::AttrRec r : lx.attrs) {
-        if (r.at < at) continue;
-        if (r.msg) lx_.attr_texts.push_back(lx.attr_texts[r.msg - 1]), r.msg = u32(lx_.attr_texts.size());
-        attrs.push_back(r);
-    }
-    for (const LexResult::AttrRec& r : lx_.attrs)
-        if (r.at >= prog_end_) attrs.push_back(r);
-    lx_.attrs.swap(attrs);
+    take_attributes(lx, at, at);
     change_entries(lx_.asm_regs, was.asm_regs, is.asm_regs);
     change_entries(lx_.asm_labels, was.asm_labels, is.asm_labels);
     lx_.weak_vars = lx.weak_vars;

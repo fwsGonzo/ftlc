@@ -169,7 +169,7 @@ struct IncludeFiles {
     struct DirNames {
         u32 lookups = 0;
         bool listed = false;
-        StringSet names{};
+        StringSet names{}, missed{};
     };
     UnorderedMap<String, DirNames> dir_names{};
     static String folded(StringView s) {
@@ -192,7 +192,24 @@ struct IncludeFiles {
                 closedir(o);
             }
         }
-        return d.listed && !d.names.contains(first);
+        if (!d.listed || d.names.contains(first)) return false;
+        d.missed.insert(first);
+        return true;
+    }
+    // Whether each path that was not there still is not.
+    bool same_absent() const {
+        struct stat st;
+        for (const auto& [path, id] : exists_cache)
+            if (id.empty() && stat(path.c_str(), &st) == 0) return false;
+        for (const auto& [dir, d] : dir_names) {
+            if (d.missed.empty()) continue;
+            DIR* o = opendir(dir.c_str());
+            bool found = false;
+            while (struct dirent* e = o ? readdir(o) : nullptr) found |= d.missed.contains(folded(e->d_name));
+            if (o) closedir(o);
+            if (found) return false;
+        }
+        return true;
     }
     String resolve_include(StringView name, bool angle, const String& dir, int from = -1, int* at = nullptr) {
         String n(name);
@@ -601,6 +618,11 @@ struct IncludePlan : Ftl::ProgramFiles {
         if (!*closing_rest) return "";
         return g;
     }
+    static StringView text_in(void* self, u32 f) {
+        auto* p = static_cast<IncludePlan*>(self);
+        usize end = f + 1 < p->begin.size() ? p->begin[f + 1] : p->text_moved.size();
+        return p->text_moved.substr(p->begin[f], end - 2 - p->begin[f]);
+    }
     static String find_in(void* self, u32 f, StringView name, bool angle) {
         auto* p = static_cast<IncludePlan*>(self);
         return p->search(f).resolve_include(name, angle, p->dir(f));
@@ -755,6 +777,95 @@ struct IncludePlan : Ftl::ProgramFiles {
     }
     const void* lib_image = nullptr;
     usize lib_image_size = 0;
+    // For a link whose changed files are read again: the names that the text defines, and those that decided what is blank.
+    bool keep_names = false;
+    StringSet defined_names, tested_names;
+    static void each_name(StringView t, auto&& fn) {
+        for (usize a = 0; a < t.size();) {
+            StringView w = IncludeText::word(t, a);
+            if (!w.empty()) fn(w);
+            a = w.empty() ? a + 1 : usize(w.data() - t.data()) + w.size();
+        }
+    }
+    Vec<u8> never_read;   // files whose text is blank, as nothing includes them
+    // Reads a file as another text says. That gets lines after all others. nullptr, or why it does not do.
+    const char* replace_file(u32 old, StringView src, u32* to) {
+        const usize scanned = begin.size(), had = computed.size(), named = includes.size();
+        const u32 f = u32(paths.size()), heads = old < head_lines.size() ? head_lines[old] : 0, base = next_line;
+        String& owned = *late_owned.emplace_back(std::make_unique<String>());
+        if (heads) {
+            StringView head = text_in(this, old);
+            usize size = 0;
+            for (u32 k = 0; k < heads; ++k) size = head.find('\n', size) + 1;
+            owned = head.substr(0, size);
+        }
+        owned += src;
+        if (owned.empty() || owned.back() != '\n') owned += '\n';
+        if (String joined; Ftl::splice_text(owned, joined)) owned = std::move(joined);
+        for (usize at = 0; at < owned.size(); at = min(owned.find('\n', at), owned.size()) + 1) {
+            StringView d = IncludeText::directive_of(StringView(owned).substr(at, owned.find('\n', at) - at));
+            if (!d.starts_with("define") && !d.starts_with("undef")) continue;
+            String name(IncludeText::word(d, d[0] == 'd' ? 6 : 5));
+            if (!defined_names.contains(name) && tested_names.contains(name)) return "a changed file defines a macro that headers test";
+        }
+        if (auto home = homes.find(old); home != homes.end()) homes[f] = String(home->second);
+        paths.push_back(String(paths[old])), found_in.push_back(found_in[old]), search_of.push_back(search_of[old]);
+        system.push_back(system[old]);
+        text = owned + "\n#\n";
+        begin.resize(f + 1, 0), marks.resize(f + 1);
+        mark_files(f, f + 1);
+        const usize entries = map.size();
+        const u32 end = scan_file(f, base);
+        map.resize(entries);
+        if (heads) map.push_back({.file = "<command line>", .first = base, .orig_line = 1});
+        map.push_back({.file = paths[f], .first = base + heads, .orig_line = 1});
+        first_line.pop_back(), begin.resize(scanned);
+        String().swap(text);
+        if (!pending.empty()) return "a changed file includes a file that no other did";
+        if (computed.size() != had) return "a changed file includes a file that a macro names";
+        for (usize k = named; k < includes.size(); ++k)
+            if (i32 t = includes[k].second; t >= 0)
+                if (u32 r = id_file[id[t]]; r < never_read.size() && never_read[r])
+                    return "a changed file includes a file that no other did";
+        next_line = end;
+        late_files.push_back({owned, base}), late_end.push_back(end);
+        *to = f;
+        return nullptr;
+    }
+    const char* change_unit(usize unit, StringView src) {
+        UnitFiles& u = units[unit];
+        const u32 heads = u.root < head_lines.size() ? head_lines[u.root] : 0;
+        u32 f = 0;
+        id.push_back(u32(id_file.size())), id_file.push_back(u32(paths.size()));
+        if (const char* why = replace_file(u.root, src, &f)) return why;
+        u.root = f, u.main_line = late_files.back().second + heads;
+        return nullptr;
+    }
+    // The files that are a header, given by its canonical path. (What identity() says of it can be another file's by now.)
+    const char* change_header(const String& path, StringView src) {
+        const u32 is = u32(id_file.size()), n = u32(paths.size());
+        UnorderedMap<i32, i32> moved;
+        UnorderedSet<u32> was;
+        for (u32 f = u32(head_lines.size()); f < n; ++f)
+            if (was.contains(id[f]) || (paths[f] != "<command line>" && canonical_path(paths[f]) == path)) was.insert(id[f]);
+        for (auto& [file, k] : canon_ids)
+            if (was.contains(k)) k = is;
+        for (u32 f = 0; f < n; ++f) {
+            if (!was.contains(id[f])) continue;
+            u32 to = 0;
+            id.push_back(is);
+            if (id_file.size() == is) id_file.push_back(u32(paths.size()));
+            if (const char* why = replace_file(f, src, &to)) return why;
+            moved[i32(f)] = i32(to);
+        }
+        for (auto& [line, f] : includes)
+            if (auto it = moved.find(f); f >= 0 && it != moved.end()) f = it->second;
+        for (auto& [line, f] : other_reads)
+            if (auto it = moved.find(i32(f)); it != moved.end()) f = u32(it->second);
+        for (auto& [name, f] : ids)
+            if (auto it = moved.find(i32(f)); it != moved.end()) f = u32(it->second);
+        return nullptr;
+    }
     void blank_dead_groups() {
         auto blank = [&](usize a, usize z) {
             for (; a < z; ++a)
@@ -840,6 +951,12 @@ struct IncludePlan : Ftl::ProgramFiles {
             }
             x.predefined = std::move(live);
         }
+        if (keep_names) {
+            defined_names = x.predefined;
+            for (usize f = roots; f < begin.size(); ++f)
+                for (const Directive& r : dirs[f])
+                    if (r.cond) each_name(r.d, [&](StringView w) { tested_names.emplace(w); });
+        }
         UnorderedSet<u32> blanked;
         for (usize f = 0; f < begin.size(); ++f) {
             usize end = file_end(f);
@@ -878,6 +995,7 @@ struct IncludePlan : Ftl::ProgramFiles {
         }
         for (usize f = roots; f < begin.size(); ++f)
             if (!reached[f] && id_file[id[f]] == f && search_cxx[search_of[f]]) blank(begin[f], file_end(f));
+        for (u8 r : reached) never_read.push_back(!r);
     }
     usize next_define(const String& name, usize& i) const {
         if (odd_directive) {
@@ -1257,6 +1375,7 @@ struct IncludePlan : Ftl::ProgramFiles {
         bool ok = true;
         String builtins;
         resolver = this, has_include = &has_include_in, late = &late_in, find = &find_in, read_guard = &read_guard_in;
+        text_of = &text_in;
         u32 line = 1;
         for (u32 f = 0; f < paths.size() || (!computed.empty() && read_computed(ok, builtins));) {
             marks.resize(paths.size());

@@ -1287,6 +1287,15 @@ String spell_text(const LexResult& lx, const Token& t) {
 
 constexpr bool is_keyword(Tok k) { return k >= Tok::KwInt && k <= Tok::KwNoexcept; }
 
+// Room that is used again. A copy of its owner has none.
+template <class T> struct EmptyCopy : Vec<T> {
+    EmptyCopy() = default;
+    EmptyCopy(const EmptyCopy&) : Vec<T>() {}
+};
+
+struct Preprocessor;
+static void keep_lexer(const Preprocessor& pp);
+
 struct Preprocessor {
     TokenSpan in;
     UnorderedMap<u32, u32> alt_spellings;
@@ -1317,7 +1326,7 @@ struct Preprocessor {
     void pop_active(u32 sym) { --active[sym]; }
     bool is_active(u32 sym) const { return sym < active.size() && active[sym]; }
     enum : u8 { SufPainted = 0x40 };
-    Vec<Unique<MacroArgs>> arg_frames;
+    EmptyCopy<Unique<MacroArgs>> arg_frames;
     usize arg_depth = 0;
     MacroArgs& take_args() {
         if (arg_depth == arg_frames.size()) arg_frames.push_back(std::make_unique<MacroArgs>());
@@ -1326,7 +1335,7 @@ struct Preprocessor {
         return a;
     }
     void give_args() { --arg_depth; }
-    Vec<Unique<Vec<Token>>> seq_frames;
+    EmptyCopy<Unique<Vec<Token>>> seq_frames;
     usize seq_depth = 0;
     Vec<Token>& take_seq() {
         if (seq_depth == seq_frames.size()) seq_frames.push_back(std::make_unique<Vec<Token>>());
@@ -2725,6 +2734,7 @@ struct Preprocessor {
                 bytes.append(buf, n);
             std::fclose(f);
             Track::read(path, bytes);
+            if (lex_options.kept_units) embedded_files.push_back(path);
         } else {
             fatal(loc, "'{}' file not found", path);
         }
@@ -4238,8 +4248,21 @@ struct Preprocessor {
     Vec<u8> once;
     Vec<u32> guards;
     Vec<Vec<Token>> late, late_builtin;
+    UnorderedMap<u32, Vec<Token>> read_again;   // without the tokens of all files
     TokenSpan file_span(u32 f) {
         usize n = program_files->tok_begin.size() - 1;
+        if (f < n && !all.p) {
+            auto [it, fresh] = read_again.try_emplace(f);
+            Vec<Token>& v = it->second;
+            if (fresh) {
+                StringView text = program_files->text_of(program_files->resolver, f);
+                RawLexer rl(text.data(), text.data() + text.size(), lx, v);
+                rl.line = program_files->first_line[f];
+                rl.run();
+                v.back().line = program_files->first_line[f + 1] - 2;
+            }
+            return TokenSpan(v);
+        }
         if (f >= n) {
             late.resize(program_files->late_files.size());
             if (late[f - n].empty()) {
@@ -4322,9 +4345,8 @@ struct Preprocessor {
         return s;
     }
     Vec<Pair<u32, SrcLoc>> copied_strings;
-    void order_unit_strings(usize base, u32 strings_from) {
-        if (!program_files || program_files->units.empty()) return;
-        const Vec<Pair<u32, u32>>& order = program_files->order;
+    // Where the strings go: those that files say, in the order of the files, and then the others.
+    Vec<u32> unit_string_order(u32 strings_from, std::span<const Pair<u32, u32>> order) const {
         struct Key {
             u32 rank, line, col, index;
         };
@@ -4344,6 +4366,12 @@ struct Preprocessor {
         for (const Key& k : keys) to[k.index - strings_from] = next++;
         for (u32& t : to)
             if (t == ~0u) t = next++;
+        return to;
+    }
+    Vec<u32> order_unit_strings(usize base, u32 strings_from) {
+        if (!program_files || program_files->units.empty()) return {};
+        usize n = lx.strings.size() - strings_from;
+        Vec<u32> to = unit_string_order(strings_from, program_files->order);
         Vec<String> moved(n);
         for (usize j = 0; j < n; ++j) moved[to[j] - strings_from] = std::move(lx.strings[strings_from + j]);
         for (usize j = 0; j < n; ++j) lx.strings[strings_from + j] = std::move(moved[j]);
@@ -4353,6 +4381,7 @@ struct Preprocessor {
             if (t.kind != Tok::StrLit && t.kind != Tok::PPNumber && t.kind != Tok::EmbedLit) continue;
             if (t.str >= strings_from) t.str = to[t.str - strings_from];
         }
+        return to;
     }
     void start_program_files(ProgramFiles* pf) {
         program_files = pf;
@@ -4417,6 +4446,7 @@ struct Preprocessor {
         dst->push_back(end);
         if (unit_langs && (*unit_langs)[unit] != (*unit_langs)[unit + 1]) end_sharing();
         if (unit_langs) switch_language((*unit_langs)[++unit]);
+        if (unit_at == lex_options.kept_units && !relinking) [[unlikely]] keep_lexer(*this);
         begin_unit();
         return true;
     }
@@ -5575,6 +5605,28 @@ struct Preprocessor {
         }
     }
 };
+
+// The preprocessor as it stood before the first unit that can change in the next link.
+struct KeptLexer {
+    Preprocessor pp;
+    MacroTable macros;
+    LexOptions options;
+    usize strings;   // how many there were
+    u32 moved_from = 0, copied = 0, others_end = 0, end = 0;   // the program's: its files' own ones, other ones, those of joined literals
+    Vec<u32> moved_to;
+};
+static KeptLexer* kept_lexer;
+
+static void keep_lexer(const Preprocessor& from) {
+    if (from.trial || !from.lx.plugin_uses.empty()) return;
+    kept_lexer = new KeptLexer{from, from.macros, lex_options, from.lx.strings.size()};
+    Preprocessor& pp = kept_lexer->pp;
+    // The files' tokens are gone after this link, and those lexed again are as they were at first.
+    pp.all = pp.in = TokenSpan(nullptr, 0);
+    pp.own.clear(), pp.late.clear(), pp.late_builtin.clear(), pp.read_at.clear(), pp.copied_strings.clear();
+    pp.marks = pp.mark_end = pp.mark_cap = nullptr, pp.mark_store = nullptr;
+    pp.incomplete_dst = pp.open_dst = nullptr;
+}
 
 #if defined(FTLC_MKIMAGE)
 Shared<MacroTable> predefined_core_table(LexResult& lx) {

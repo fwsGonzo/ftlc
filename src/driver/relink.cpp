@@ -3,9 +3,10 @@
 
 // Relinking a large program. Most of a link's time goes to parsing files that did not change since the last one. So a
 // link puts the files that change last, and forks when it has parsed all others: the copy stays, asleep. The next link
-// asks it to go on from there. A fork of the copy does the whole link again, except that it parses only the files at
-// the end, once it has seen that all before them reads as it did (front/checkpoint.cpp). If anything does not fit,
-// the link runs as if there were no copy.
+// asks it to go on from there. A fork of the copy looks at which files changed. Nearly always it can read only the
+// units at the end again, with the preprocessor as it stood before them, and parse those (take_changes). Else it does
+// the whole link again, except that it parses only the files at the end, once it has seen that all before them reads
+// as it did (front/checkpoint.cpp). If anything does not fit, the link runs as if there were no copy.
 //
 // $XDG_RUNTIME_DIR/ftlc/<key> has the files of the last link of one command in one directory, and <key>.sock is where
 // its copy listens. The first link of a program only writes the file, and keeps the order of its files.
@@ -44,6 +45,17 @@ Ftl::Hash128 tables, arguments;
 Clock::time_point parse_start;
 int conn = -1, real_stderr = -1;   // of a link that a copy runs
 int usual_oom_score = 0;
+// The link that the copy stands in.
+struct Standing {
+    const Options* opt;
+    IncludePlan* plan;
+    Vec<Unit>* units;
+    const Ftl::LexResult* lx;
+    Clock::time_point *t0, *t1;
+};
+Standing here{};
+timespec started{};   // files that changed since are looked into
+Unique<Ftl::ChangedUnits> read_again;
 
 void say(const char* what) {
     if (!trace) return;
@@ -238,6 +250,23 @@ void serve() {
     }
 }
 
+// Finds out whether the client shows colors. What this link says waits in a file.
+void dup_colors() {
+    int held = fcntl(2, F_DUPFD_CLOEXEC, 10);
+    dup2(real_stderr, 2);
+    Ftl::diag_find_color();
+    dup2(held, 2), close(held);
+}
+
+// The arguments with those in @-files, which can change while the command does not.
+void expanded(int argc, char** argv) {
+    Ftl::Hasher h;
+    for (int k = 0; k < argc; ++k) h.field(argv[k]);
+    Ftl::Hash128 is = h.finish();
+    if (Ftl::relinking && !(is == arguments)) decline("an @-file has other arguments");
+    arguments = is;
+}
+
 // In the process that links for a client: the driver's state, as at the start.
 void start_over() {
     Ftl::front_end_cache_group(false);
@@ -247,18 +276,136 @@ void start_over() {
     Ftl::lex_options = {};
     Ftl::parse_setup = {};
     for (Vec<String>* v : {&asm_reads, &embed_deps, &embed_dirs, &link_want}) v->clear();
-    dropped_members.clear(), header_hashes.clear();
+    dropped_members.clear(), dropped_serials.clear(), header_hashes.clear(), object_reads.clear(), units_read = 0;
     last = std::move(now), now = {};
     on = true;
     Ftl::relinking = true;
     std::exit(main_on_large_stack(given_argc, given_argv));
 }
 
+bool same_file(const struct stat& a, const struct stat& b) {
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size && a.st_mtim.tv_sec == b.st_mtim.tv_sec
+        && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec && a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
+// 1: it may have changed since the link began, -1: it is gone.
+int touched(const String& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return -1;
+    return max(st.st_mtim.tv_sec, st.st_ctim.tv_sec) >= started.tv_sec - 1;
+}
+String compiled_as(Unit& u) {
+    String src = std::move(u.src), defs = std::move(u.defs), undefs = std::move(u.undefs);
+    Vec<String> headers = std::move(u.headers);
+    u.src.clear(), u.defs.clear(), u.undefs.clear(), u.headers.clear();
+    String s = serialize_unit(u);
+    u.src = std::move(src), u.defs = std::move(defs), u.undefs = std::move(undefs), u.headers = std::move(headers);
+    return s;
+}
+
+// In the process that links for a client: gives the units after the split what changed files say now.
+// nullptr, or why everything has to be read again.
+const char* take_changes() {
+    IncludePlan& plan = *here.plan;
+    Vec<Unit>& units = *here.units;
+    auto [argc, argv] = expand_response_files(given_argc, given_argv);
+    expanded(argc, argv);
+
+    Vec<String> headers;
+    for (auto& [file, hash] : header_hashes) {
+        if (!touched(file)) continue;
+        if (!file_exists(file)) return "a header is gone";
+        if (u64 is = Ftl::fnv1a(read_file(file.c_str())); is != hash) hash = is, headers.push_back(file);
+    }
+    std::ranges::sort(headers);
+    for (usize f = plan.head_lines.size(); f < plan.paths.size(); ++f)
+        if (const String& path = plan.paths[f]; path != "<command line>" && touched(path) && !header_hashes.contains(canonical_path(path)))
+            return "a header changed that no object names";
+    for (const String& f : Ftl::embedded_files)
+        if (touched(f)) return "an embedded file changed";
+    if (!plan.files->same_absent()) return "there is a file where an #include looked for one";
+
+    UnorderedMap<u32, u32> at;
+    for (usize k = 0; k < units.size(); ++k) at[units[k].serial] = u32(k);
+    Vec<u32> changed;
+    bool other_names = false;
+    const Vec<ObjectRead> objects = object_reads;
+    for (const ObjectRead& r : objects) {
+        struct stat st;
+        if (stat(r.path.c_str(), &st) != 0) return "an object is gone";
+        if (!r.thin && same_file(st, r.was)) continue;
+        Vec<Unit> now;
+        read_objects(r.path.c_str(), now, r.runtime);
+        if (now.size() != r.count) return "an archive has other members";
+        for (usize k = 0; k < now.size(); ++k) {
+            const u32 serial = now[k].serial = r.first + u32(k);
+            auto it = at.find(serial);
+            if (it == at.end()) {
+                usize d = usize(find(dropped_serials, serial) - dropped_serials.begin());
+                if (d == dropped_serials.size()) return "the program has other files";
+                Pair<String, String> names{std::move(now[k].defs), std::move(now[k].undefs)};
+                other_names |= names != dropped_members[d];
+                dropped_members[d] = std::move(names);
+                continue;
+            }
+            Unit& u = units[it->second];
+            now[k].opt_level = u.opt_level;
+            if (compiled_as(now[k]) != compiled_as(u)) return "a file was compiled in another way";
+            other_names |= now[k].defs != u.defs || now[k].undefs != u.undefs;
+            const bool other_text = now[k].src != u.src;
+            if ((other_text || now[k].headers != u.headers) && it->second < split)
+                decline("a file changed that is not among those at the end");
+            now[k].scan = scan_text(now[k].src, false);
+            if (other_text) {
+                auto isa = [](const Unit& v) {
+                    return Pair{pragma_program_isa(v.src, v.isa, v.scan.pragmas), pragma_target_isa(v.src, v.isa, v.scan.pragmas)};
+                };
+                auto intrinsics = [](const Unit& v) {
+                    return may_include_intrinsics(v.src, v.scan.includes, !v.include_dirs.empty(), v.predefs);
+                };
+                if (isa(now[k]) != isa(u) || intrinsics(now[k]) != intrinsics(u)) return "a changed file asks for other instructions";
+                changed.push_back(it->second);
+            }
+            u = std::move(now[k]);
+        }
+    }
+    for (const Unit& u : units)
+        for (const String& h : u.headers)
+            if (std::ranges::binary_search(headers, h.substr(h.find(' ') + 1))
+                && std::strtoull(h.c_str(), nullptr, 16) != header_hashes[h.substr(h.find(' ') + 1)])
+                return "a header changed after a file with it was compiled";
+    if (other_names && !dropped_members.empty()) {
+        Vec<UnitSummary> all(member_order.size());
+        UnorderedMap<u32, u32> place;
+        for (usize k = 0; k < member_order.size(); ++k) place[member_order[k]] = u32(k);
+        Vec<u8> was(all.size());
+        for (const Unit& u : units) all[place[u.serial]] = {u.defs, u.undefs, u.member}, was[place[u.serial]] = 1;
+        for (usize d = 0; d < dropped_members.size(); ++d)
+            all[place[dropped_serials[d]]] = {dropped_members[d].first, dropped_members[d].second, true};
+        if (wanted_units(all) != was) return "the program takes other members of archives";
+    }
+
+    if (!here.lx->spliced.empty()) plan.text_moved = here.lx->spliced;
+    const usize late = plan.late_files.size();
+    for (const String& h : headers) {
+        String owned;
+        StringView text = read_included(h.c_str(), owned);
+        if (const char* why = plan.change_header(h, text)) return why;
+    }
+    for (u32 k : changed)
+        if (const char* why = plan.change_unit(k, units[k].src)) return why;
+    Vec<StringView> c_texts;
+    for (usize k = late; k < plan.late_files.size(); ++k)
+        if (!plan.search_cxx[plan.search_of[plan.begin.size() + k]]) c_texts.push_back(plan.late_files[k].first);
+    read_again = Ftl::lex_changed_units(c_texts, decline);
+    Ftl::parse_checkpoint.changed = read_again.get();
+    return nullptr;
+}
+
 // Called by the parser, before the first file that can change.
-void leave(bool plugins) {
+bool leave(bool plugins) {
     f64 took = std::chrono::duration<f64>(Clock::now() - parse_start).count();
-    if (plugins) return say("the program uses plugins: its files are not kept");
-    if (Ftl::diag_errors() || (took < 0.4 && !quick)) return;
+    if (plugins) return say("the program uses plugins: its files are not kept"), false;
+    if (Ftl::diag_errors() || (took < 0.4 && !quick)) return false;
     write_files(now);
     i64 used = memory_used(), total = memory_total();
     auto room = [&] { return memory_available() > 2 * used + total / 10; };
@@ -267,12 +414,25 @@ void leave(bool plugins) {
         if (glob((directory() + "/*.sock").c_str(), 0, nullptr, &others) == 0)
             for (usize k = 0; k < others.gl_pathc; ++k) retire(others.gl_pathv[k]);
         globfree(&others);
-        if (!room()) return say("not enough free memory to keep the parsed files");
+        if (!room()) return say("not enough free memory to keep the parsed files"), false;
     }
     std::fflush(nullptr);
-    if (fork() != 0) return;
+    if (fork() != 0) return false;
     serve();
-    start_over();
+    const Clock::time_point begun = Clock::now();
+    Ftl::relinking = true;
+    dup_colors();
+    const char* why = !Ftl::lexer_kept() ? "the preprocessor's state was not kept" : Ftl::diag_warnings() ? "there were warnings" : take_changes();
+    if (why) {
+        say(why);
+        start_over();
+    }
+    if (here.opt->time_phases || here.opt->time_json) *here.t0 = begun, *here.t1 = Clock::now();
+    return true;
+}
+int ended(int status) {
+    if (Ftl::relinking) std::exit(status);   // (the process has no other thread)
+    return status;
 }
 
 void accept() {
@@ -281,7 +441,7 @@ void accept() {
     lseek(2, 0, SEEK_SET);
     for (ssize_t n; (n = read(2, b, sizeof b)) > 0;) (void)!write(real_stderr, b, usize(n));
     dup2(real_stderr, 2);
-    say("went on from the kept files");
+    say(read_again ? "went on from the kept files, and read only the changed ones" : "went on from the kept files");
     (void)!write(conn, "A", 1);
 }
 
@@ -310,15 +470,6 @@ int ask() {
 }
 
 void given(int argc, char** argv) { given_argc = argc, given_argv = argv; }
-
-// The arguments with those in @-files, which can change while the command does not.
-void expanded(int argc, char** argv) {
-    Ftl::Hasher h;
-    for (int k = 0; k < argc; ++k) h.field(argv[k]);
-    Ftl::Hash128 is = h.finish();
-    if (Ftl::relinking && !(is == arguments)) decline("an @-file has other arguments");
-    arguments = is;
-}
 
 int start(const Options& opt) {
     if (Ftl::relinking) {
@@ -360,6 +511,7 @@ int start(const Options& opt) {
     std::ranges::sort(vars);
     for (StringView v : vars) h.field(v);
     base += "/" + h.finish().hex();
+    clock_gettime(CLOCK_REALTIME, &started);
     on = true;
     int status = ask();
     if (status >= 0) return status;
@@ -373,14 +525,10 @@ void order(Vec<Unit>& units) {
     if (!on) return;
     UnorderedMap<u64, u32> times;
     for (Unit& u : units) {
-        String src = std::move(u.src), defs = std::move(u.defs), undefs = std::move(u.undefs);
-        Vec<String> headers = std::move(u.headers);
-        u.src.clear(), u.defs.clear(), u.undefs.clear(), u.headers.clear();
-        u64 id = Ftl::hash128(serialize_unit(u)).lo;
+        u64 id = Ftl::hash128(compiled_as(u)).lo;
         Ftl::Hasher text;
-        text.field(src);
-        for (const String& h : headers) text.field(h);
-        u.src = std::move(src), u.defs = std::move(defs), u.undefs = std::move(undefs), u.headers = std::move(headers);
+        text.field(u.src);
+        for (const String& h : u.headers) text.field(h);
         id += times[id]++;
         now.units.push_back({id, text.finish().lo});
     }
@@ -439,6 +587,8 @@ void order(Vec<Unit>& units) {
     arrange(to);
 }
 
+bool keeps() { return on && split && !Ftl::relinking; }
+
 // The text of the program gets the same number of lines in each link: what follows it has the lines after those.
 void place(Ftl::ProgramFiles& plan) {
     if (!on || !split) return;
@@ -450,8 +600,10 @@ void place(Ftl::ProgramFiles& plan) {
     Ftl::lex_options.kept_units = split, Ftl::lex_options.kept_time = read_at;
 }
 
-void before_parse(const Options& opt, const Ftl::ProgramFiles& plan, const Vec<u8>& main_lines) {
+void before_parse(const Options& opt, IncludePlan& plan, const Vec<u8>& main_lines, Vec<Unit>& units, const Ftl::LexResult& lx,
+                  Clock::time_point& t0, Clock::time_point& t1) {
     parse_start = Clock::now();
+    here = {&opt, &plan, &units, &lx, &t0, &t1};
     if (!on || !split) return;
     if (plan.unit_lines.size() <= split) {
         if (Ftl::relinking) decline("the program is laid out differently");
@@ -492,7 +644,9 @@ void expanded(int, char**) {}
 int start(const Options&) { return -1; }
 void order(Vec<Unit>&) {}
 void place(Ftl::ProgramFiles&) {}
-void before_parse(const Options&, const Ftl::ProgramFiles&, const Vec<u8>&) {}
+void before_parse(const Options&, IncludePlan&, const Vec<u8>&, Vec<Unit>&, const Ftl::LexResult&, Clock::time_point&, Clock::time_point&) {}
+int ended(int status) { return status; }
+bool keeps() { return false; }
 void parsed() {}
 
 #endif

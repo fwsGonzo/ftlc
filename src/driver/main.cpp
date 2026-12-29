@@ -890,6 +890,7 @@ int asm_extension(StringView path) {
 }
 
 Vec<Pair<String, String>> dropped_members;
+Vec<u32> dropped_serials, member_order;   // of all units, before some were dropped
 Vec<String> link_want;
 constexpr StringView link_want_flag = "-fftl-link-want=";
 int main_argc;
@@ -2039,6 +2040,7 @@ struct Unit {
     LinkFlags link;
     bool summarized = false;
     bool member = false;
+    u32 serial = 0;   // among those read from objects
 };
 
 struct LinkFlagField {
@@ -2379,10 +2381,12 @@ void lines(StringView t, auto&& each) {
     for (usize a = 0, b; a < t.size(); a = b + 1) b = min(t.find('\n', a), t.size()), each(t.substr(a, b - a));
 }
 
-void select_members(Vec<Unit>& units) {
-    if (none_of(units, &Unit::member)
-        || any_of(units, [](const Unit& u) { return !u.summarized; }))
-        return;
+// Which units the program takes: the members of archives only when it needs what they define.
+struct UnitSummary {
+    StringView defs, undefs;
+    bool member;
+};
+Vec<u8> wanted_units(const Vec<UnitSummary>& units) {
     UnorderedSet<StringView> defined, wanted;
     Vec<u8> taken(units.size());
     auto take = [&](usize k) {
@@ -2406,9 +2410,21 @@ void select_members(Vec<Unit>& units) {
             if (needed) take(k), more = true;
         }
     }
+    return taken;
+}
+void select_members(Vec<Unit>& units) {
+    if (none_of(units, &Unit::member)
+        || any_of(units, [](const Unit& u) { return !u.summarized; }))
+        return;
+    Vec<UnitSummary> all;
+    for (const Unit& u : units) all.push_back({u.defs, u.undefs, u.member});
+    const Vec<u8> taken = wanted_units(all);
+    member_order.clear();
+    for (const Unit& u : units) member_order.push_back(u.serial);
     usize w = 0;
     for (usize k = 0; k < units.size(); ++k) {
         if (!taken[k]) {
+            dropped_serials.push_back(units[k].serial);
             dropped_members.push_back({std::move(units[k].defs), std::move(units[k].undefs)});
             continue;
         }
@@ -2419,13 +2435,26 @@ void select_members(Vec<Unit>& units) {
 }
 
 UnorderedMap<String, u64> header_hashes;   // of the headers that objects name
+struct ObjectRead {
+    String path;
+    struct stat was;
+    u32 first, count;   // the serials of its units
+    bool runtime, thin;
+};
+Vec<ObjectRead> object_reads;
+u32 units_read = 0;
 
 void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
     usize first = units.size();
+    struct Note {
+        ObjectRead r;
+        ~Note() { r.count = units_read - r.first, object_reads.push_back(std::move(r)); }
+    } note{{path, {}, units_read, 0, runtime, false}};
+    if (stat(path, &note.r.was) != 0) note.r.was = {};
     String foreign;
     String data = read_file(path);
     StringView d(data);
-    bool thin = d.starts_with("!<thin>\n");
+    bool thin = note.r.thin = d.starts_with("!<thin>\n");
     if (runtime && !thin && !d.starts_with("!<arch>\n")) return;
     auto one = [&](StringView o, const String& what) {
         Unit u;
@@ -2453,6 +2482,7 @@ void read_objects(const char* path, Vec<Unit>& units, bool runtime = false) {
                 Ftl::fatal("'%s' changed after '%s' was compiled: compile it again", file.c_str(), what.c_str());
         }
         u.member = d.starts_with("!<");
+        u.serial = units_read++;
         units.push_back(std::move(u));
     };
     if (!thin && !d.starts_with("!<arch>\n")) return one(d, path);
@@ -3149,6 +3179,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Vec<String> deps;
     StringSet system_deps;
     IncludePlan plan;
+    Vec<Unit> no_units;
     if (opt.user_deps)
         plan.system_from = opt.system_from;
     plan.files = &inc;
@@ -3212,6 +3243,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         opt.link.exceptions = opt.link.rtti = true;   // (only macros: each file's own predefs undefine them)
         code_flags(opt);
         opt.input = (u0.shown.empty() ? u0.path : u0.shown).c_str();
+        plan.keep_names = Relink::keeps();
         every_header = !pull_units(*units, plan, main_lines);
         bool may = any_of(plan.units, [](const auto& u) { return u.intrinsics; });
         if (may && !every_header) spliced = scan_text(plan.text), spliced_known = true;
@@ -3488,7 +3520,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Plugin::whole_program = !object;
     parse_setup.for_object = object;
     parse_setup.main_optional = opt.assembly || object || opt.reactor || !opt.emit_function.empty();
-    Relink::before_parse(opt, plan, main_lines);
+    Relink::before_parse(opt, plan, main_lines, *(front_units ? front_units : &no_units), lx, t0, t1);
     Program prog = parse(lx, user_start, cxx);
     Relink::parsed();
     if (c_cell) live_layout(prog);
@@ -4063,7 +4095,7 @@ int main_on_large_stack(int argc, char** argv) {
         return status;
     }
     if (int status = cache_cfg.enabled ? -1 : Relink::start(opt); status >= 0) return status;
-    return compile_main(opt);
+    return Relink::ended(compile_main(opt));
 }
 
 #if defined(__linux__)

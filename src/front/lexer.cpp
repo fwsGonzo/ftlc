@@ -753,7 +753,7 @@ String macro_definitions(LexResult& lx) {
     return out;
 }
 
-static bool splice_text(StringView src, String& out) {
+bool splice_text(StringView src, String& out) {
     const char* b = src.data();
     const char* e = b + src.size();
     auto splice_end = [&](const char* q) -> const char* {
@@ -962,7 +962,12 @@ void lex(StringView src, LexResult& out, bool lazy_bodies,
             pf->order.erase(std::unique(pf->order.begin(), pf->order.end(),
                                         [](const Pair<u32, u32>& a, const Pair<u32, u32>& b) { return a.first == b.first; }),
                             pf->order.end());
-            if (!pp.apart) pp.order_unit_strings(base, lexed_strings);
+            if (!pp.apart) {
+                Vec<u32> to = pp.order_unit_strings(base, lexed_strings);
+                if (KeptLexer* k = kept_lexer)
+                    k->moved_from = lexed_strings, k->copied = u32(pp.copied_strings.size()),
+                    k->others_end = u32(out.strings.size()), k->moved_to = std::move(to);
+            }
             for (auto& [table, at] : out.collect_uses) {
                 u32 from = *std::prev(std::ranges::upper_bound(pf->first_line, at.line));
                 auto reading = find(pf->line_alias, from, &Pair<u32, u32>::second);
@@ -980,6 +985,7 @@ void lex(StringView src, LexResult& out, bool lazy_bodies,
         out.providers(out.providers_arg, out, base), have_marks = false;
     if (out.preprocessed && out.preprocessed(out.preprocessed_arg, out, base)) return;
     finish_tokens(out.tokens, out, base, true, have_marks ? &marked : nullptr);
+    if (kept_lexer && !lazy_bodies) kept_lexer->end = u32(out.strings.size());
     if (keep_raw) {
         out.user_raw = in.p, out.user_raw_n = in.size();
         if (store.empty()) out.user_raw_owner = std::make_shared<Vec<Token>>(std::move(raw));
@@ -1051,6 +1057,65 @@ static void append_finished(Vec<Token>& out, LexResult& lx, Vec<Token>& dst) {
     finish_tokens(out, lx, 0, false);
     if (!out.empty() && out.back().kind == Tok::Eof) out.pop_back();
     dst.insert(dst.end(), out.begin(), out.end());
+}
+
+bool lexer_kept() { return kept_lexer != nullptr; }
+
+Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*decline)(const char* why)) {
+    KeptLexer& k = *kept_lexer;
+    Preprocessor& pp = k.pp;
+    LexResult& lx = pp.lx;   // the parser's: it lends the object
+    ProgramFiles& pf = *pp.program_files;
+    auto r = std::make_unique<ChangedUnits>();
+    r->old_strings = k.strings, r->moved_from = k.moved_from, r->moved_to = std::move(k.moved_to);
+    LexResult program(std::move(lx));
+    lx = LexResult();
+    lx.includes = program.includes;
+    lx.strings.resize(k.strings);
+    for (usize s = 0; s < k.strings; ++s) lx.strings[s] = std::move(program.strings[r->string_of(u32(s))]);
+    LexOptions was = std::move(lex_options);
+    lex_options = std::move(k.options);
+    for (StringView t : c_texts) lex_options.c_ranges.push_back({t.data(), t.data() + t.size()});
+    lex_options.kept_units = 0;
+    pp.macros = std::move(k.macros);
+    const usize unit = pp.unit_at, first_order = pf.order.size();
+    pf.unit_lines.resize(unit), pf.out_at.clear();
+    pf.unit_read_sets.resize(min(unit, pf.unit_read_sets.size()));
+    pf.unit_exact_reads.resize(min(unit, pf.unit_exact_reads.size()));
+    pf.unit_quoted.resize(min(unit, pf.unit_quoted.size()));
+    pp.dst = &lx.tokens;
+    pp.begin_unit();
+    pp.run();
+    if (!lx.plugin_uses.empty()) decline("a changed file uses a plugin");
+    static const u32 imports[] = {interner().intern("__import"), interner().intern("__import_type")};
+    if (any_of(lx.tokens, [](const Token& t) { return t.kind == Tok::Ident && (t.sym == imports[0] || t.sym == imports[1]); }))
+        decline("a changed file imports a file");
+    const StringSet had(program.includes.begin(), program.includes.end());
+    for (usize i = program.includes.size(); i < lx.includes.size(); ++i)
+        if (const String& h = lx.includes[i]; !had.contains(h) && (builtin_header(h, true) || builtin_header(h, false)))
+            decline("a changed file is the first to include a library header");
+    stable_sort(lx.line_marks, [](const LineMark& a, const LineMark& b) { return a.from < b.from; });
+    std::span order(pf.order.begin() + isize(first_order), pf.order.end());
+    std::ranges::stable_sort(order, {}, &Pair<u32, u32>::first);
+    order = order.first(order.size() - std::ranges::unique(order, {}, &Pair<u32, u32>::first).size());
+    pf.order.resize(first_order + order.size());
+
+    // Where each string would be if all units were lexed at once: 1: said in files, 2: others, 3: joined from several,
+    // 4: made later. Those of the changed units follow the others of their kind.
+    constexpr u64 kind = u64{1} << 40, changed = u64{1} << 39;
+    r->ranks.resize(program.strings.size());
+    for (usize s = 0; s < r->ranks.size(); ++s)
+        r->ranks[s] = s | (s < k.moved_from ? 0 : s < k.moved_from + k.copied ? 1 : s < k.others_end ? 2 : s < k.end ? 3 : 4) * kind;
+    Vec<u32> to = pp.unit_string_order(u32(k.strings), order);
+    for (u32 t : to) r->new_ranks.push_back((t - k.strings < pp.copied_strings.size() ? 1 : 2) * kind | changed | t);
+    finish_tokens(lx.tokens, lx, 0, true);
+    for (usize s = k.strings + to.size(); s < lx.strings.size(); ++s) r->new_ranks.push_back(3 * kind | changed | s);
+    lex_options = std::move(was);
+
+    for (usize s = 0; s < k.strings; ++s) program.strings[r->string_of(u32(s))] = std::move(lx.strings[s]);
+    r->lx = std::move(lx);
+    lx = std::move(program);
+    return r;
 }
 
 void lex_c_runtime_extras(StringView runtime, LexResult& lx, Vec<Token>& dst) {

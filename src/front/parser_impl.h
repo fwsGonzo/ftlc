@@ -629,12 +629,12 @@ class Parser : TokenCursor, ParseState, SoftState {
                 if (toks_[i].kind != Tok::Ident) continue;
                 if (toks_[i].sym == S_throw || toks_[i].sym == S_try
                     || (lib_words && !has_exc_ && exc_library_word(toks_[i].sym)))
-                    has_exc_ = true;
+                    has_exc_ = true, exc_at_ = min(exc_at_, i);
                 if (toks_[i].sym - S_contract_assert <= S_pre - S_contract_assert) [[unlikely]]
                     contract_word(i, user_start);
                 if ((has_exc_ || contract_words_) && settled()) break;
                 if (toks_[i].sym == sym_aw || toks_[i].sym == sym_y || toks_[i].sym == sym_r) {
-                    has_coro_ = true, ++co_words;
+                    has_coro_ = true, ++co_words, coro_at_ = min(coro_at_, i), exc_at_ = min(exc_at_, i);
                     if (toks_[i].sym == sym_aw && i > user_start && toks_[i - 1].kind == Tok::Ident
                         && toks_[i - 1].sym == S_operator) {
                         toks_[i - 1].sym = interner().intern("__ftl_op_co_await");
@@ -706,6 +706,9 @@ class Parser : TokenCursor, ParseState, SoftState {
    private:
     Program parse_units();
     void leave_checkpoint();
+    void take_changed(ChangedUnits& c, usize unit);
+    void take_attributes(const LexResult& lx, usize from, usize at);
+    usize exc_at_ = ~usize{0}, coro_at_ = ~usize{0};   // the first words that ask for them
     LexResult& lx_;
     usize user_start_;
     usize user_pos_ = 0;

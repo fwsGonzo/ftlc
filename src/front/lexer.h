@@ -404,6 +404,7 @@ struct ProgramFiles {
     Vec<Pair<u32, u32>> line_alias;
     Vec<u8>* main_lines = nullptr;
     String (*read_guard)(void*, u32, bool*, bool*) = nullptr;
+    StringView (*text_of)(void*, u32) = nullptr;
     Vec<Pair<u32, u32>> line_reads;
     Vec<Vec<u32>> unit_read_sets;
     Vec<Vec<u32>> unit_exact_reads;
@@ -427,6 +428,20 @@ extern Vec<Pair<String, String>> macro_prefix_map;
 extern Vec<Pair<u32, String>> unit_base_files;
 void lex(StringView src, LexResult& out, bool lazy_bodies = false,
          void (*before_output)(void*, const Token*, usize, LexResult&) = nullptr, void* hook_arg = nullptr);
+// The units from lex_options.kept_units on, lexed again when all before them is parsed: front/checkpoint.cpp.
+struct ChangedUnits {
+    LexResult lx;
+    usize old_strings = 0;           // the strings of lx before this one are strings of the program
+    u32 moved_from = 0;              // and have another number there from this one on
+    Vec<u32> moved_to;
+    Vec<u64> ranks;                  // Where the strings of the program belong among each other,
+    Vec<u64> new_ranks;              // and the others of lx.
+    u32 string_of(u32 s) const { return s < moved_from ? s : moved_to[s - moved_from]; }
+};
+bool splice_text(StringView src, String& out);   // joins lines that go on inside a token. All else stays where it is
+bool lexer_kept();
+Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*decline)(const char* why));
+inline Vec<String> embedded_files;
 void lex_plugin_support(StringView text, Vec<Token>& toks, Vec<String>& strs);
 void lex_code(const StringView& code, SrcLoc at, LexResult& out, Vec<Token>& toks);
 void lex_source(const char* b, const char* e, SrcLoc at, LexResult& out, Vec<Token>& toks);
