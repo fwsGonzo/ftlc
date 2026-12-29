@@ -8343,6 +8343,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     cc = CNE;
                 }
                 last_select_cond_ = cc;
+                keep_flags_ = true;
                 auto cmov_from = [&](Cond k, Inst* v, Reg r) {
                     if (r != NoReg) {
                         a_.cmov(k, d, r, i->ty != Ty::I32);
@@ -8370,6 +8371,7 @@ class FuncGen : public FuncAlloc<FuncGen> {
                     else mov_mem(fv);
                     cmov_from(cc, tv, tr);
                 }
+                keep_flags_ = false;
                 return finish(i, d);
             }
             case Op::Br: jump_to(i->block->succs[0], next); return;
