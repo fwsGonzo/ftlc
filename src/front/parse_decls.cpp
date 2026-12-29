@@ -6658,11 +6658,7 @@ void Parser::top_level() {
             return;
         }
         if (ds.is_typedef) {
-            if (ds.align && ds.align != ty->align && ty->kind != TypeKind::Void && ty->kind != TypeKind::Func) {
-                Type* plain = ty;
-                ty = aligned_type(ty, ds.align);
-                typedef_aligned_[ty] = plain;
-            }
+            ty = aligned_typedef(ty, ds.align);
             if (cxx() && in_runtime() && ty->is_integer() && !ty->chr) {
                 StringView n = interner().name(name);
                 if (n == "char8_t") ty = char8_type;

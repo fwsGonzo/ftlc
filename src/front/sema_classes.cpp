@@ -738,6 +738,14 @@ Type* Parser::aligned_type(Type* base, u32 align) {
     return t;
 }
 
+// The type of a typedef with an alignment of its own, which may also be less than the type's.
+Type* Parser::aligned_typedef(Type* ty, u32 align) {
+    if (!align || align == ty->align || ty->kind == TypeKind::Void || ty->kind == TypeKind::Func) return ty;
+    Type* t = aligned_type(ty, align);
+    typedef_aligned_[t] = ty;
+    return t;
+}
+
 Type* Parser::base_named(Type* b, u32 name) {
     if (!b->is_struct()) return nullptr;
     if (b->sd->name == name || (b->sd->tmpl && b->sd->tmpl->name == name)) return b;
