@@ -16,7 +16,7 @@ Experimental: a cross compiler, and a compiler that runs on RISC-V Linux itself.
   - vectors get their memory from `malloc` alone, which the program may define itself, for example as system calls.
 
   The other library types keep FTLC's layouts. `std::string` is libc++'s with the alternate string layout, and
-  `std::string_view` is a pointer and a length: build libriscv with `-DRISCV_GUEST_STRING=libc++-alt`. The rest, such as
+  `std::string_view` is a pointer and a length: build libriscv with `-DRISCV_GUEST_STRING=libc++-fltc`. The rest, such as
   `std::unordered_map`, is not something for a host to read.
 - To run one in QEMU: `qemu-riscv64 -cpu rv64,v=true,zba=true,zbb=true,zbs=true,zcb=true,zfa=true,zicond=true a.out`.
 - `long double` has `double`'s precision in 16 bytes, not the 128-bit format GCC uses on RISC-V Linux.
