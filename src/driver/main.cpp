@@ -2396,14 +2396,31 @@ struct UnitSummary {
     bool member;
 };
 Vec<u8> wanted_units(const Vec<UnitSummary>& units) {
+    // Only the names that members define decide it: most programs have few of those, and very many others.
+    UnorderedSet<StringView> offered;
+    u64 bytes = 0;
+    for (const UnitSummary& u : units) {
+        bytes += u.defs.size() + u.undefs.size();
+        if (u.member) lines(u.defs, [&](StringView n) { offered.insert(n); });
+    }
+    struct Names {
+        Vec<StringView> defs, undefs;
+    };
+    Vec<Names> names(units.size());
+    Ftl::parallel_runs(units.size(), 8, bytes / 8 * Ftl::work_ns, [&](usize, usize begin, usize end) {
+        for (usize k = begin; k < end; ++k)
+            for (auto [text, to] : {Pair{units[k].defs, &names[k].defs}, Pair{units[k].undefs, &names[k].undefs}})
+                lines(text, [&](StringView n) {
+                    if (offered.contains(n)) to->push_back(n);
+                });
+    });
     UnorderedSet<StringView> defined, wanted;
     Vec<u8> taken(units.size());
     auto take = [&](usize k) {
         taken[k] = 1;
-        lines(units[k].defs, [&](StringView n) { defined.insert(n), wanted.erase(n); });
-        lines(units[k].undefs, [&](StringView n) {
+        for (StringView n : names[k].defs) defined.insert(n), wanted.erase(n);
+        for (StringView n : names[k].undefs)
             if (!defined.contains(n)) wanted.insert(n);
-        });
     };
     for (usize k = 0; k < units.size(); ++k)
         if (!units[k].member) take(k);
@@ -2414,9 +2431,7 @@ Vec<u8> wanted_units(const Vec<UnitSummary>& units) {
         more = false;
         for (usize k = 0; k < units.size(); ++k) {
             if (taken[k]) continue;
-            bool needed = false;
-            lines(units[k].defs, [&](StringView n) { needed |= wanted.contains(n); });
-            if (needed) take(k), more = true;
+            if (any_of(names[k].defs, [&](StringView n) { return wanted.contains(n); })) take(k), more = true;
         }
     }
     return taken;
@@ -3091,6 +3106,7 @@ void link_again(const Ftl::Program& prog, const Vec<Ftl::IR::UndefinedUse>& unde
     errno = ENOSYS;
 #else
     setenv("FTLC_LINK_AGAIN", "1", 1);
+    Ftl::given_huge_pages();
     execv("/proc/self/exe", argv.data());
     execvp(main_argv[0], argv.data());
 #endif
@@ -4622,6 +4638,7 @@ int main(int argc, char** argv) {
     words.push_back(nullptr), argv = words.data();
 #endif
     main_argc = argc, main_argv = argv;
+    Ftl::no_huge_pages();
 #if defined(__FTLC__)
 #if defined(__x86_64__) && defined(__linux__)
     if (argc < 0) __ftl_cpu_gate();

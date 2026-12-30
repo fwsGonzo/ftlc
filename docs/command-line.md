@@ -56,7 +56,7 @@ caller and check both the results and rejected inputs.
 ftlc main.c                 # optimized: -O3 is the default
 ftlc -O0 main.c             # no optimization; -g alone also picks -O0
 ftlc -Os main.c             # smaller code
-ftlc -j 8 main.c            # threads (default: one per core)
+ftlc -j 8 main.c            # threads (default: one per core, and one per CPU where a large program has much to do)
 ftlc --cache main.c         # reuse unchanged compiles (FTLC_CACHE=1: always)
 ftlc --pgo-train='{exe} input.txt' main.c   # profile-guided, in one step
 ftlc --diff-opt main.c      # run at -O0 and -O3 and compare the output

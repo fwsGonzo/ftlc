@@ -1626,13 +1626,13 @@ Type* Parser::struct_spec() {
             && prev->second.t->sd->def_unit != tu_count_ && tu_first_difference(prev->second.pos, pos_) == SIZE_MAX)
             if (Type* same = tu_same_class(key, name, loc)) {
                 declare(name, EntryKind::Type, same, 0, loc);
-                if (view_filter_) tu_view_decls_[same].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+                if (view_filter_) ++view_epoch_, tu_view_decls_[same].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
                 slot = same;
                 final_pending_ = false;
                 return same;
             }
     if (view_filter_ && slot && cxx() && !anon && depth() == 0 && class_body_depth_ == 0 && !in_runtime())
-        tu_view_decls_[slot].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+        ++view_epoch_, tu_view_decls_[slot].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
     bool in_main = in_tu_main(loc);
     if (tu_main_lines_ && (!anon || td_anon) && depth() == 0 && !nested_outer_
         && (in_main || (cxx() && !anon && !in_runtime() && !tu_prev_tags_.empty())))
@@ -1702,7 +1702,7 @@ Type* Parser::struct_spec() {
     }
     Type* st = slot;
     if (view_filter_ && cxx() && !anon && class_body_depth_ > 0 && !st->sd->outer && !fn_ && !in_runtime())
-        tu_view_decls_[st].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
+        ++view_epoch_, tu_view_decls_[st].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line)});
     // Another unit's class, declared again here (also as `class C&` in a class body), is this unit's now, too.
     if (view_filter_ && cxx() && !anon && !st->sd->outer && !st->sd->local_fn && st->sd->ns == cur_ns_) {
         Override outside(class_body_depth_, 0);
@@ -2139,7 +2139,7 @@ Type* Parser::enum_spec(StructDef* owner) {
                 if (accept(Tok::Assign)) v = const_int(conditional());
                 declare(id.sym, EntryKind::EnumConst, enum_ty, v, id.loc());
                 for (Entry& e : table_[id.sym])
-                    if (e.kind == EntryKind::EnumConst && e.p == enum_ty) exact_views_ |= e.exact = e.unit != 0;
+                    if (e.kind == EntryKind::EnumConst && e.p == enum_ty) ++view_epoch_, exact_views_ |= e.exact = e.unit != 0;
                 if (!accept(Tok::Comma)) {
                     expect(Tok::RBrace);
                     break;

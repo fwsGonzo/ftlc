@@ -596,7 +596,8 @@ void Parser::finish_exceptions() {
             Override no_check(no_exc_check_, true);
             (void)destroy_any(deref(cast(var_ref(exc_free_->params[0], SrcLoc{}), ptr(t)), SrcLoc{}));
         }
-        drain_lazy();
+        // (It also looks at every function pointer's type, which takes a while.)
+        if (!lazy_queue_.empty() || (k == static_objs_.size() && a == exc_types_.size())) drain_lazy();
     }
     auto fnptr_conv = [&](Type* f, Type* g) {
         if (f->kind != TypeKind::Func || g->kind != TypeKind::Func || !f->nx || g->nx || f->variadic != g->variadic
@@ -716,16 +717,30 @@ void Parser::finish_exceptions() {
     }
     Vec<Pair<Func*, Vec<Func*>>> graph;
     Vec<Pair<u32, Vec<TryCalls>>> tries;
-    auto collect = [&](u32 i, const ThrowFilter& filter) {
-        Vec<TryCalls> t;
-        collect_calls(graph[i].first->body, graph[i].second, filter, has_coro_ ? nullptr : &t);
-        if (!t.empty()) tries.push_back({i, std::move(t)});
+    auto collect_all = [&](const ThrowFilter& filter) {
+        constexpr usize run = 64;
+        struct Part {
+            Vec<Pair<u32, Vec<TryCalls>>> tries;
+            Vec<Expr*> rewritten;
+        };
+        Vec<Part> parts((graph.size() + run - 1) / run);
+        parallel_runs(graph.size(), run, graph.size() * 32 * work_ns, [&](usize p, usize begin, usize end) {
+            ThrowFilter own = filter;
+            if (own.rewritten) own.rewritten = &parts[p].rewritten;
+            for (usize i = begin; i < end; ++i) {
+                Vec<TryCalls> t;
+                collect_calls(graph[i].first->body, graph[i].second, own, has_coro_ ? nullptr : &t);
+                if (!t.empty()) parts[p].tries.push_back({u32(i), std::move(t)});
+            }
+        });
+        for (Part& p : parts) {
+            for (auto& t : p.tries) tries.push_back(std::move(t));
+            rewritten.insert(rewritten.end(), p.rewritten.begin(), p.rewritten.end());
+        }
     };
     for (Func* f : prog_.funcs)
-        if (f->body && !f->may_throw) {
-            graph.push_back({f, {}});
-            collect(u32(graph.size() - 1), tf);
-        }
+        if (f->body && !f->may_throw) graph.push_back({f, {}});
+    collect_all(tf);
     UnorderedMap<Func*, Vec<u32>> callers;
     auto add_callers = [&](u32 i) {
         for (Func* c : graph[i].second)
@@ -751,11 +766,9 @@ void Parser::finish_exceptions() {
             prog_.has_handlers = true;
             callers.clear();
             tries.clear();
-            for (u32 i = 0; i < graph.size(); ++i) {
-                graph[i].second.clear();
-                collect(i, ThrowFilter{});
-                add_callers(i);
-            }
+            for (auto& [f, calls] : graph) calls.clear();
+            collect_all(ThrowFilter{});
+            for (u32 i = 0; i < graph.size(); ++i) add_callers(i);
         }
     }
     auto spread = [&](bool Func::*flag, auto seed, auto stop) {

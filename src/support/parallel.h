@@ -14,8 +14,10 @@ namespace Ftl {
 
 void set_jobs(int n);
 int jobs();
+int most_jobs();   // with the CPUs that share a core: more threads than jobs(), but slower ones
 constexpr u64 work_ns = 40;
 constexpr usize small_loop_jobs = 8;
+constexpr u64 heavy_work = u64{100000000};   // loops from here on use most_jobs()
 constexpr u64 parallel_quantum = u64{4000000};
 constexpr u64 thread_cutoff = u64{50000000}, small_program_work = u64{200000};
 u64 min_parallel_work();
@@ -64,17 +66,10 @@ extern thread_local jmp_buf* worker_fatal_jmp;
 void report_worker_fatal();
 
 void prefault(void* p, usize bytes);
-class SmallPages {
-   public:
-    explicit SmallPages(bool on);
-    ~SmallPages();
-    SmallPages(const SmallPages&) = delete;
-    SmallPages& operator=(const SmallPages&) = delete;
-    void keep(void* p, usize bytes) const;
-
-   private:
-    bool on_;
-};
+// ftlc runs without transparent huge pages: on a machine whose free memory is in pieces, each request for one makes the
+// kernel compact memory, mostly for nothing (a fifth of a large link). The programs it starts get back what it was given.
+void no_huge_pages();
+void given_huge_pages();   // before exec
 inline Vec<u32> iota_order(usize n) {
     Vec<u32> order(n);
     std::iota(order.begin(), order.end(), 0u);
@@ -82,7 +77,7 @@ inline Vec<u32> iota_order(usize n) {
 }
 
 inline usize thread_count(usize items, u64 work) {
-    usize t = std::min(usize(Ftl::jobs()), items);
+    usize t = std::min(usize(work >= heavy_work ? Ftl::most_jobs() : Ftl::jobs()), items);
     if (small_unit_rule(work))
         return std::max<usize>(std::min<usize>(t, std::max<u64>(small_loop_jobs, work / parallel_quantum)), 1);
     u64 min_work = min_parallel_work();

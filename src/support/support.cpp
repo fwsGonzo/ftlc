@@ -41,7 +41,6 @@ char* map_aligned_chunks(usize n) {
     uptr at = reinterpret_cast<uptr>(m), aligned = (at + size - 1) & ~(size - 1);
     if (aligned > at) munmap(m, aligned - at);
     munmap(reinterpret_cast<void*>(aligned + len), at + size - aligned);
-    madvise(reinterpret_cast<void*>(aligned), len, MADV_HUGEPAGE);
     return reinterpret_cast<char*>(aligned);
 }
 void* map_chunk() {
@@ -76,7 +75,7 @@ ChunkPrefetch& chunk_prefetch() {
     static ChunkPrefetch* c = new ChunkPrefetch;
     return *c;
 }
-int job_request = 0, job_count = 0;
+int job_request = 0, job_count = 0, all_cpus = 0;   // (all_cpus: 0 when the user said how many jobs)
 thread_local bool prefetching = false;
 void* chunk_prefetcher(void*) {
     ChunkPrefetch& c = chunk_prefetch();
@@ -402,7 +401,7 @@ static int cgroup_cpus() {
     }
 }
 
-void set_jobs(int n) { job_request = std::clamp(n, 1, 256), job_count = 0; }
+void set_jobs(int n) { job_request = std::clamp(n, 1, 256), job_count = all_cpus = 0; }
 static int address_space_jobs() {
     rlimit rl{};
     if (getrlimit(RLIMIT_AS, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) return 256;
@@ -438,9 +437,14 @@ int jobs() {
         const char* e = std::getenv("FTLC_JOBS");
         int n = e && *e ? std::atoi(e) : cores;
         job_count = std::clamp(cpus > 0 ? min(n, cpus) : n, 1, address_space_jobs());
+        all_cpus = e && *e ? 0 : min(cpus, address_space_jobs());
     }
     return job_count;
 #endif
+}
+int most_jobs() {
+    int n = jobs();
+    return max(n, all_cpus);
 }
 static const char* min_parallel_work_env() {
     static const char* e = [] {
@@ -520,21 +524,17 @@ Vec<u32> by_cost(Vec<u64>& c, u64& total) {
     return order;
 }
 
-#if defined(__linux__)
-SmallPages::SmallPages(bool on) : on_(on && prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0) {
-    if (on_) prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+#if defined(__linux__) && !defined(FTLC_SELF)   // (that one is a guest in another program's process)
+static bool huge_pages_off = false;
+void no_huge_pages() {
+    huge_pages_off = prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0 && prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) == 0;
 }
-SmallPages::~SmallPages() {
-    if (on_) prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
-}
-void SmallPages::keep(void* p, usize bytes) const {
-    uptr at = (reinterpret_cast<uptr>(p) + 4095) & ~uptr{4095};
-    if (on_ && bytes > 8192) madvise(reinterpret_cast<void*>(at), (bytes - 4096) & ~usize{4095}, MADV_NOHUGEPAGE);
+void given_huge_pages() {
+    if (huge_pages_off) prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
 }
 #else
-SmallPages::SmallPages(bool) : on_(false) {}
-SmallPages::~SmallPages() {}
-void SmallPages::keep(void*, usize) const {}
+void no_huge_pages() {}
+void given_huge_pages() {}
 #endif
 
 void prefault(void* p, usize bytes) {

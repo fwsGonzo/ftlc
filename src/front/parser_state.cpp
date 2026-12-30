@@ -1106,7 +1106,7 @@ void Parser::declare_checked(u32 sym, EntryKind kind, void* p, i64 value, SrcLoc
     if (member_shadow) member_shadows_.push_back({sym, p});
     if (view_filter_ && kind == EntryKind::Type && depth() == 0 && class_body_depth_ == 0 && !in_runtime() && cxx()
         && static_cast<Type*>(p)->is_class())
-        tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
+        ++view_epoch_, tu_view_decls_[p].push_back({static_cast<u32>(tu_count_), read_of_line(loc.line ? loc.line : peek().loc().line)});
     if (tu_main_lines_ && depth() == 0 && class_body_depth_ == 0) {
         SrcLoc at = loc.line ? loc : peek().loc();
         if ((kind != EntryKind::Namespace || p) && in_tu_main(at)
@@ -1439,17 +1439,20 @@ u32 Parser::usings_before(usize pos) const {
 }
 
 const Entry* Parser::lookup_ns_memo(const Vec<Entry>& st, u32 sym) const {
-    if (pos_ >= demand_from_ || !block_usings_.empty() || view_filter_) [[unlikely]]
+    if (pos_ >= demand_from_ || !block_usings_.empty()) [[unlikely]]
         return lookup_ns(st, sym);
     u32 visible_usings = u32(user_using_pos_.size());
     if (visible_usings && user_using_pos_.back() > pos_ && !using_visible(user_using_pos_.back()))
         visible_usings = usings_before(pos_);
     bool rt = in_runtime();
     u32 flags = 1u | (type_lookup_ ? 2u : 0u) | (rt ? 4u : 0u) | (at_user_std() ? 8u : 0u);
+    if (view_filter_)   // what entry_unseen, view_hides and using_visible go by; the unit is in the epoch
+        flags |= (matching_decl_ ? 16u : 0u) | (unplaced_inst() ? 32u : 0u) | (home_pos() < tu_start_ ? 64u : 0u)
+            | (pos_ < tu_start_ ? 128u : 0u) | (cxx() ? 256u : 0u);
     if (sym >= lk_memo_.size()) lk_memo_.resize(max<usize>(sym + 64, lk_memo_.size() * 2));
     LkMemo& m = lk_memo_[sym];
     if (m.ns == cur_ns_ && (m.floor == floor_ || m.floor == UINT32_MAX) && m.flags == flags && m.epoch == lk_epoch_
-        && m.vis == visible_usings) {
+        && m.vis == visible_usings && m.views == view_epoch_) {
 #ifdef FTL_CHECKED
         if (const Entry* f = lookup_ns(st, sym); f != m.e)
             fatal(peek().loc(), "internal: lookup memo of '{}' differs from a fresh lookup",
@@ -1459,7 +1462,9 @@ const Entry* Parser::lookup_ns_memo(const Vec<Entry>& st, u32 sym) const {
     }
     bool local = false;
     const Entry* e = lookup_ns(st, sym, &local);
-    m = {cur_ns_, local ? floor_ : UINT32_MAX, flags, lk_epoch_, visible_usings, e};
+    // (Which reading of a header an exact entry is of, and which namespaces are seen, depends on the very position.)
+    if (view_filter_ && any_of(st, [](const Entry& x) { return x.exact || x.kind == EntryKind::Namespace; })) return e;
+    m = {cur_ns_, local ? floor_ : UINT32_MAX, flags, lk_epoch_, visible_usings, view_epoch_, e};
     return e;
 }
 

@@ -2522,9 +2522,7 @@ struct Filter {
             out.resize(count);
             prefault(out.data(), count * sizeof(Token));
         } else {
-            SmallPages small((count + unit) * sizeof(Token) < (320u << 10));
             out.reserve(room_for);
-            small.keep(out.data(), out.capacity() * sizeof(Token));
         }
         lx.c_shared_lib.clear();
         lx.lib_hooks.clear();

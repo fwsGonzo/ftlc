@@ -193,6 +193,8 @@ struct JitNames {
     Function *enter = nullptr, *leave = nullptr;
     Function* address = nullptr;   // or null: function pointers are addresses already
     UnorderedMap<const Func*, Function*> entries;
+    Function* bad_call = nullptr;   // the library's __ftl_dl_bad_call, or null when the program does not have it
+    bool bad_call_known = false;
 
     // lp64d's arguments, as FTLC's functions take them.
     void lp64d_params(Glue& g, const Function* f, const HostSignature& s, usize hidden, Vec<Inst*>& ops) {
@@ -434,8 +436,11 @@ struct JitNames {
         f->undefined = false;
         Glue g(mod, *f);
         for (Ty t : ThinVec<Ty>(f->params)) g.arg(t, false);
-        for (Function* bad : mod.funcs)
-            if (bad->is_runtime && bad->name == "__ftl_dl_bad_call") g.call(bad, Ty::None);
+        if (!exchange(bad_call_known, true)) {
+            auto bad = find_if(mod.funcs, [](const Function* x) { return x->is_runtime && x->name == "__ftl_dl_bad_call"; });
+            if (bad != mod.funcs.end()) bad_call = *bad;
+        }
+        if (bad_call) g.call(bad_call, Ty::None);
         g.b.make(Op::Unreachable, Ty::None);
         mod.funcs.push_back(f);
     }

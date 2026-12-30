@@ -1718,6 +1718,16 @@ static void propagate_constant_copies(Module& m, const Vec<u32>& start, const Ve
                                       const Vec<Vec<CopyLoads>>& copies) {
     auto is_alloca = [](const Inst* i) { return i->op == Op::Alloca; };
     Vec<Unique<Addressed>> callers(m.funcs.size());
+    // The callers that the loop below does not change are looked at first, on all threads.
+    Vec<u32> ahead;
+    Vec<u8> listed(m.funcs.size(), 0);
+    for (usize g = 0; g < copies.size(); ++g)
+        if (!copies[g].empty())
+            for (u32 s = start[g]; s < start[g + 1]; ++s)
+                if (u32 c = sites[s].caller; copies[c].empty() && !exchange(listed[c], 1)) ahead.push_back(c);
+    Vec<Function*> looked;
+    for (u32 c : ahead) looked.push_back(m.funcs[c]);
+    for_each_function(m, looked, [&](Function& f, usize k) { callers[ahead[k]] = std::make_unique<Addressed>(f, is_alloca); });
     for (usize g = 0; g < copies.size(); ++g) {
         if (copies[g].empty()) continue;
         UnorderedMap<const Inst*, Inst*> repl;

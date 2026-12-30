@@ -575,6 +575,7 @@ inline int spawn(
         if (out_fd >= 0) dup2(out_fd, 1);
         if (err_fd >= 0) dup2(err_fd, 2);
         if (timeout) alarm(timeout);
+        given_huge_pages();
         execvp(path ? path : av[0], av.data());
         _exit(127);
     }

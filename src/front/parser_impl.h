@@ -4280,10 +4280,11 @@ class Parser : TokenCursor, ParseState, SoftState {
     }
     [[gnu::noinline]] const Entry* lookup_global(const Vec<Entry>& st, u32 sym) const;
     struct LkMemo {
-        u32 ns = UINT32_MAX, floor = 0, flags = 0, epoch = 0, vis = 0;
+        u32 ns = UINT32_MAX, floor = 0, flags = 0, epoch = 0, vis = 0, views = 0;
         const Entry* e = nullptr;
     };
     mutable Vec<LkMemo> lk_memo_;
+    u32 view_epoch_ = 0;   // changes with what view_hides says of a type
     void forget_lookup(u32 sym) {
         if (sym < lk_memo_.size()) lk_memo_[sym].ns = UINT32_MAX;
         if (sym == tok_lookup_.sym) tok_lookup_.at = SIZE_MAX;

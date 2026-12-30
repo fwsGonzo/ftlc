@@ -2161,10 +2161,16 @@ bool Parser::link_earlier_unit_instance(Func* f) {
         named.push_back(prog_.funcs[i]);
     if (named.empty()) return false;
     reverse(named);
-    String sig = Types::signature(f), fk = key(f);
+    String sig, fk;
+    auto same_key = [&](Func* g) {
+        if (fk.empty()) sig = Types::signature(f), fk = key(f);
+        if (fk == "?") return key(g) == fk;
+        auto it = g->inst_of->func_inst.find(fk);
+        return it != g->inst_of->func_inst.end() && it->second == g;
+    };
     for (Func* g : named)
         if (g != f && g->name == f->name && g->inst_of && g->inst_of != f->inst_of && g->body && !g->runtime
-            && same_type(g->ty, f->ty) && Types::signature(g) == sig && key(g) == fk) {
+            && same_type(g->ty, f->ty) && same_key(g) && Types::signature(g) == sig) {
             f->link = g;
             f->lazy = nullptr;
             use(g);
