@@ -42,6 +42,7 @@ The arguments are a directory for the build and the `ftlc` to start from. The sc
 Clang with counters in it, compiles the programs of `src/tools/train` and ftlc itself with that, and builds the final one
 with the counts. Without the profile, Clang's build is the slower one for some programs.
 
+- `TARGET=riscv64-rva23-linux` makes a cross compiler that runs on x86-64 Linux. With `qemu-riscv64` the script checks it too.
 - The result is for the CPU it was built on. `MARCH=x86-64-v3` makes one for other machines; `CLANG` names the compiler.
 - It can write other bytes than `build/stage2` for the same program, with instructions in another order: ftlc evaluates
   the arguments of a call from the right, Clang from the left. So the script has it compile ftlc, and that ftlc must
