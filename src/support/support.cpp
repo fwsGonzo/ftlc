@@ -465,6 +465,7 @@ u64 min_parallel_work() {
     return small_program ? ~u64{0} : w;
 }
 
+bool laps_on = false;
 bool loop_stats_on = false;
 static Mutex loop_stats_mu;
 static LoopStats loop_stats_now;
@@ -475,6 +476,15 @@ LoopStats loop_stats() {
 u64 loop_clock() {
     return u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void lap(const char* what) {
+    static u64 last = 0, last_cpu = 0;
+    if (!laps_on) return;
+    timespec t;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+    u64 now = loop_clock(), cpu = u64(t.tv_sec) * 1000000000 + u64(t.tv_nsec);
+    if (last) std::fprintf(stderr, "ftlc: relink: %7.1f ms, CPU %7.1f ms: %s\n", f64(now - last) / 1e6, f64(cpu - last_cpu) / 1e6, what);
+    last = now, last_cpu = cpu;
 }
 void note_loop(u64 work, usize threads, u64 start) {
     if (in_parallel_job()) return;

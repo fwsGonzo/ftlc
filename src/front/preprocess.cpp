@@ -1294,7 +1294,8 @@ template <class T> struct EmptyCopy : Vec<T> {
 };
 
 struct Preprocessor;
-static void keep_lexer(const Preprocessor& pp);
+static void keep_lexer(Preprocessor& pp);
+static usize stand_at = 0;   // (relinking) the unit before which another link can go on
 
 struct Preprocessor {
     TokenSpan in;
@@ -2734,7 +2735,7 @@ struct Preprocessor {
                 bytes.append(buf, n);
             std::fclose(f);
             Track::read(path, bytes);
-            if (lex_options.kept_units) embedded_files.push_back(path);
+            if (lex_options.kept_units || relinking) embedded_files.push_back(path);
         } else {
             fatal(loc, "'{}' file not found", path);
         }
@@ -4446,7 +4447,7 @@ struct Preprocessor {
         dst->push_back(end);
         if (unit_langs && (*unit_langs)[unit] != (*unit_langs)[unit + 1]) end_sharing();
         if (unit_langs) switch_language((*unit_langs)[++unit]);
-        if (unit_at == lex_options.kept_units && !relinking) [[unlikely]] keep_lexer(*this);
+        if (unit_at == (relinking ? stand_at : lex_options.kept_units)) [[unlikely]] keep_lexer(*this);
         begin_unit();
         return true;
     }
@@ -5614,16 +5615,34 @@ struct KeptLexer {
     usize strings;   // how many there were
     u32 moved_from = 0, copied = 0, others_end = 0, end = 0;   // the program's: its files' own ones, other ones, those of joined literals
     Vec<u32> moved_to;
+    // Of one that a link kept which went on from another: what the changed units before it had.
+    usize unit = 0, from = 0, first_order = 0, program = 0;   // the first string and place of them all; the strings of the program
+    Vec<Pair<u32, u32>> order;
+    Vec<Pair<u32, SrcLoc>> copied_strings;
+    ChangedUnits* earlier = nullptr;
 };
 static KeptLexer* kept_lexer;
 
-static void keep_lexer(const Preprocessor& from) {
+static void keep_lexer(Preprocessor& from) {
     if (from.trial || !from.lx.plugin_uses.empty()) return;
-    kept_lexer = new KeptLexer{from, from.macros, lex_options, from.lx.strings.size()};
+    // (these are not kept, and large)
+    auto late = std::move(from.late);
+    auto again = std::move(from.read_again);
+    auto* k = new KeptLexer{from, from.macros, lex_options, from.lx.strings.size()};
+    from.late = std::move(late), from.read_again = std::move(again);
+    k->unit = from.unit_at;
+    if (const KeptLexer* was = relinking ? kept_lexer : nullptr) {
+        const auto& order = from.program_files->order;
+        k->moved_from = was->moved_from, k->copied = was->copied, k->others_end = was->others_end, k->end = was->end;
+        k->from = was->from, k->first_order = was->first_order, k->program = was->program;
+        k->order.assign(order.begin() + isize(was->first_order), order.end());
+        k->copied_strings = from.copied_strings;
+    }
+    kept_lexer = k;
     Preprocessor& pp = kept_lexer->pp;
     // The files' tokens are gone after this link, and those lexed again are as they were at first.
     pp.all = pp.in = TokenSpan(nullptr, 0);
-    pp.own.clear(), pp.late.clear(), pp.late_builtin.clear(), pp.read_at.clear(), pp.copied_strings.clear();
+    pp.own.clear(), pp.late.clear(), pp.read_again.clear(), pp.late_builtin.clear(), pp.read_at.clear(), pp.copied_strings.clear();
     pp.marks = pp.mark_end = pp.mark_cap = nullptr, pp.mark_store = nullptr;
     pp.incomplete_dst = pp.open_dst = nullptr;
 }

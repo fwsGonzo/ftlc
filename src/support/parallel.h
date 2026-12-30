@@ -30,6 +30,9 @@ extern bool loop_stats_on;
 LoopStats loop_stats();
 u64 loop_clock();
 void note_loop(u64 work, usize threads, u64 start);
+// FTLC_RELINK=trace: says how long it took since the last lap, and the CPU time of all threads.
+extern bool laps_on;
+void lap(const char* what);
 
 using CpuMask = std::array<u64, 16>;
 inline CpuMask cpu_list(StringView l) {

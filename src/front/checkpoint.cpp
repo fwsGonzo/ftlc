@@ -11,6 +11,7 @@ struct Parser::Checkpoint {
     UnorderedSet<u64> weak_vars;
 };
 static Parser::Checkpoint kept_program;
+static UnorderedMap<u32, u32> kept_strings;   // the numbers in the program of the strings of changed units
 
 void Parser::mark_checkpoint(Checkpoint& c) const {
     c.at = user_start_;
@@ -111,16 +112,28 @@ void Parser::take_changed(ChangedUnits& c, usize unit) {
 
     // The strings keep their numbers, and the new ones come last.
     Vec<u64>& rank = prog_.string_ranks;
-    rank = std::move(c.ranks);
-    rank.resize(lx_.strings.size());
-    UnorderedMap<u32, u32> moved;
+    UnorderedMap<u32, u32>& moved = kept_strings;
+    if (c.near) {
+        // (what the parser made since comes after all others, as it does without a rank)
+        for (usize s = rank.size(); s < lx_.strings.size(); ++s) rank.push_back(u64{5} << 40 | s);
+        std::erase_if(moved, [&](const auto& m) { return m.first >= c.before; });
+        for (auto [s, to] : moved) rank[to] = c.new_ranks[s - c.old_strings];
+    } else {
+        rank = std::move(c.ranks);
+        rank.resize(lx_.strings.size());
+    }
     auto string_here = [&](u32 s) {
         if (s < c.old_strings) return c.string_of(s);
         auto [it, fresh] = moved.try_emplace(s, u32(lx_.strings.size()));
         const usize k = s - c.old_strings;
-        if (fresh) lx_.strings.push_back(lx.strings[s]), rank.push_back(k < c.new_ranks.size() ? c.new_ranks[k] : u64{9} << 39 | s);
+        if (fresh) lx_.strings.push_back(lx.strings[s]), rank.push_back(k < c.new_ranks.size() ? c.new_ranks[k] : u64{9} << 39 | (c.joined + s));
         return it->second;
     };
+    if (usize left = parse_checkpoint.unit ? parse_checkpoint.unit - unit : 0) {
+        usize k = 0;
+        for (; left && k < n; ++k) left -= lx.tokens[k].kind == Tok::Ident && lx.tokens[k].sym == sym_tu_end_;
+        kept_program.at = at + k;
+    }
     for (usize k = 0; k < n; ++k) {
         Token t = lx.tokens[k];
         if (t.kind == Tok::StrLit || t.kind == Tok::PPNumber || t.kind == Tok::EmbedLit) t.str = string_here(t.str);

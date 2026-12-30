@@ -170,7 +170,9 @@ Program Parser::parse_units() {
         }
         if (jit_image) jit_exceptions();
         if (fn_slots()) native_exceptions();
+        lap("parse the changed files, make the templates they use");
         finish_exceptions();
+        lap("finish exceptions");
     }
     exc_current_body();
     if (sanitize.checks) {

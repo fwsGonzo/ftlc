@@ -436,11 +436,16 @@ struct ChangedUnits {
     Vec<u32> moved_to;
     Vec<u64> ranks;                  // Where the strings of the program belong among each other,
     Vec<u64> new_ranks;              // and the others of lx.
+    bool near = false;               // read again from the middle of the changed units of an earlier link: of the others
+    usize before = 0;                // of lx, those before this one are of the units before
+    usize joined = 0;                // what the ranks of joined strings begin after
     u32 string_of(u32 s) const { return s < moved_from ? s : moved_to[s - moved_from]; }
 };
 bool splice_text(StringView src, String& out);   // joins lines that go on inside a token. All else stays where it is
 bool lexer_kept();
-Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*decline)(const char* why));
+// With `stand`, the state before that unit is kept too, for another link that goes on from this one: lexer_stands() tells.
+Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, usize stand, void (*decline)(const char* why));
+bool lexer_stands(usize unit);
 inline Vec<String> embedded_files;
 void lex_plugin_support(StringView text, Vec<Token>& toks, Vec<String>& strs);
 void lex_code(const StringView& code, SrcLoc at, LexResult& out, Vec<Token>& toks);

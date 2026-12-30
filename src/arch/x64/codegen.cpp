@@ -8818,7 +8818,8 @@ void generate(Function* f, const Module& m, const CodegenOptions& opts, FuncCode
 #endif
 struct ExecutableState {
     Image img;
-    Vec<const Function*> memo_calls;
+    Vec<const Function*> memo_calls;   // optimization can make calls to these
+    Hash128 memo_calls_key;
 };
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__FTLC__)
 #pragma GCC diagnostic pop
@@ -8827,6 +8828,7 @@ struct ExecutableState {
 Executable::Executable(const CodegenOptions& opts) : opts_(opts), s_(new ExecutableState) {}
 Executable::~Executable() { delete s_; }
 
+static Hash128 memo_calls_key(const Vec<const Function*>& calls, const Module& m);
 void Executable::begin(IR::Module& m) {
     m_ = &m;
     s_->img.mod = &m;
@@ -8841,6 +8843,7 @@ void Executable::begin(IR::Module& m) {
                 && (g->name == "memset" || g->name == "memmove" || g->name == "__ftl_sincosf2" || g->name == "__ftl_sincos2"
                     || g->name == "__ftl_fd_write"))
                 s_->memo_calls.push_back(g);
+    s_->memo_calls_key = memo_calls_key(s_->memo_calls, m);
 }
 
 struct CpuCheck {
@@ -9350,7 +9353,7 @@ String encode_code(const FuncCode& fc, CodeRefs& refs) {
     return out;
 }
 
-bool decode_code(StringView in, const CodeRefs& refs, FuncCode& fc) {
+bool decode_code(StringView in, const CodeRefs& refs, FuncCode& fc, StringView* rest = nullptr) {
     auto get = [&](u64& v) {
         if (in.size() < 8) return false;
         std::memcpy(&v, in.data(), 8);
@@ -9391,6 +9394,7 @@ bool decode_code(StringView in, const CodeRefs& refs, FuncCode& fc) {
         if (!get(kind) || !get(bits) || kind > PoolReq::AbsMask32) return false;
         fc.pool.push_back({static_cast<PoolReq::Kind>(kind), bits});
     }
+    if (rest) return *rest = in, true;
     return in.empty();
 }
 
@@ -9440,9 +9444,57 @@ struct MemoPending {
     Hash128 stored_key;
     String owned;
     String pack_key;
-    bool from_pack = false;
+    bool from_pack = false, imports = false;
     Vec<Function*> mem;
 };
+
+// What the pack has for a function: its code, the constants it made, and the undefined functions that it still calls.
+static String encode_memo(const Function& f, const FuncCode& code, CodeRefs& refs) {
+    if (f.asm_impossible_at || !code.asm_calls.empty()) return {};
+    String out = encode_code(code, refs);
+    if (out.empty()) return {};
+    code_put(out, f.local_consts.size());
+    for (const Vec<u8>& c : f.local_consts) {
+        code_put(out, c.size());
+        out.append(reinterpret_cast<const char*>(c.data()), c.size());
+    }
+    Vec<u8> called(refs.callees.size(), 0);
+    for (const Inst* i : insts_of(f))
+        if (i->op == Op::Call && i->callee && i->callee->undefined) {
+            i32 k = refs.callees.find(i->callee);
+            if (k < 0) return {};
+            called[k] = 1;
+        }
+    for (usize k = 0; k < called.size(); ++k)
+        if (called[k]) code_put(out, k);
+    return out;
+}
+static bool decode_memo(StringView in, const CodeRefs& refs, Function& f, FuncCode& code) {
+    if (!decode_code(in, refs, code, &in)) return false;
+    auto get = [&](u64& v) {
+        if (in.size() < 8) return false;
+        std::memcpy(&v, in.data(), 8), in.remove_prefix(8);
+        return true;
+    };
+    u64 n = 0, v = 0;
+    if (!get(n) || n > in.size() / 8) return false;
+    Vec<Vec<u8>> consts(n);
+    for (Vec<u8>& c : consts) {
+        if (!get(v) || v > in.size()) return false;
+        c.assign(reinterpret_cast<const u8*>(in.data()), reinterpret_cast<const u8*>(in.data()) + v);
+        in.remove_prefix(v);
+    }
+    for (const SymReloc& r : code.abs)
+        if (r.local && usize(r.index) >= n) return false;
+    if (in.size() % 8) return false;
+    for (usize k = 0; k < in.size(); k += 8) {
+        std::memcpy(&v, in.data() + k, 8);
+        if (v >= refs.callees.size() || !refs.callees.list[v]->undefined) return false;
+    }
+    for (; get(v);) std::atomic_ref<bool>(refs.callees.list[v]->undefined_called).store(true, std::memory_order_relaxed);
+    f.local_consts = std::move(consts);
+    return true;
+}
 
 static CodeRefs memo_refs_mem(const MemoPending& p) {
     CodeRefs r = p.refs;
@@ -9479,8 +9531,17 @@ static void key_callee_facts(KeyWords& h, const Function& c) {
     for (const Function* t : c.fnptr_table) h.field(t ? StringView(t->name) : StringView());
 }
 
-static void key_reached_globals(KeyWords& h, const Module& m, const CodeRefs& refs) {
-    const Vec<i32>& named = refs.globals.list;
+static Hash128 memo_calls_key(const Vec<const Function*>& calls, const Module& m) {
+    KeyWords h;
+    for (const Function* g : calls) key_callee_facts(h, *g);
+    // (a constant that the program has already keeps its number)
+    for (i32 g : m.const_pool) key_global(h, m, g, true);
+    return Hasher().add(StringView(reinterpret_cast<const char*>(h.w.data()), h.w.size() * 8)).finish();
+}
+
+// Optimization can load the addresses that constant globals hold: those get numbers in refs too.
+static void key_reached_globals(KeyWords& h, const Module& m, CodeRefs& refs) {
+    const Vec<i32> named = refs.globals.list;
     Vec<i32> reached = named;
     UnorderedMap<i32, usize> seen;
     for (i32 g : named) seen.try_emplace(g, seen.size());
@@ -9496,6 +9557,13 @@ static void key_reached_globals(KeyWords& h, const Module& m, const CodeRefs& re
                 key_u64(h, it->second);
                 if (fresh) reached.push_back(r.global_index);
             }
+    }
+    for (i32 g : reached) {
+        const Global& x = m.globals[g];
+        refs.globals.ordinal(g);
+        if (!x.readonly && (usize(g) >= m.written_globals.size() || m.written_globals[g])) continue;
+        for (const Global::Reloc& r : x.relocs)
+            if (r.global_index < 0 && r.string_index >= 0) key_u64(h, u64(refs.strings.ordinal(r.string_index)));
     }
 }
 
@@ -9513,6 +9581,7 @@ bool Executable::memo(IR::Function& f, int level) {
     const Module& m = *m_;
     auto* p = new MemoPending;
     p->name = name;
+    bool imports = false;   // it calls what only another linker finds
     auto make_key = [&](bool exact) {
         p->refs = CodeRefs();
         Hash128 code = code_key(f, m, opts_, "", p->refs, true, exact);
@@ -9533,7 +9602,11 @@ bool Executable::memo(IR::Function& f, int level) {
         }
         bool trig = false, trig2 = false;
         for (Function* c : p->refs.callees.list) {
-            if (c->undefined) return false;
+            if (c->undefined) {
+                if (!cc) return false;
+                imports = true;
+                key_u64(h, u64(u32(c->address_arg)) | u64(c->variadic) << 32), key_u64(h, c->fixed_params);
+            }
             key_callee_facts(h, *c);
             trig |= c->is_runtime && (c->name == "sinf" || c->name == "cosf");
             trig2 |= c->is_runtime && (c->name == "sin" || c->name == "cos");
@@ -9551,7 +9624,14 @@ bool Executable::memo(IR::Function& f, int level) {
                     key_global(h, m, r.global_index, false, &p->refs), key_u64(h, at(m.written_globals, r.global_index));
                 else if (r.string_index >= 0) h.field(m.strings[r.string_index]);
         }
-        if (exact) key_reached_globals(h, m, p->refs);
+        if (exact) {
+            key_reached_globals(h, m, p->refs);
+            h.add_u64(s_->memo_calls_key.lo).add_u64(s_->memo_calls_key.hi);
+            for (usize k = 0, n = p->refs.callees.size(); k < n; ++k)
+                if (const auto& table = p->refs.callees.list[k]->fnptr_table; !table.empty() && table[0])
+                    key_u64(h, u64(p->refs.callees.ordinal(table[0])));
+            for (const Function* g : s_->memo_calls) key_u64(h, u64(p->refs.callees.ordinal(const_cast<Function*>(g))));
+        }
         usize at = 0;
         auto runtime_calls = [&](bool mem, Hasher with) {
             for (const Function* g : s_->memo_calls) {
@@ -9571,6 +9651,7 @@ bool Executable::memo(IR::Function& f, int level) {
     };
     if (!make_key(!f.c_runtime)) return delete p, false;
     for (Hash128 k : {p->key, p->key_mem}) {
+        if (imports) break;
         const RtMemoEntry* end = rtmemo_entries + rtmemo_count;
         const RtMemoEntry* e = std::lower_bound(rtmemo_entries, end, k, [](const RtMemoEntry& x, Hash128 k) {
             return x.hi != k.hi ? x.hi < k.hi : x.lo < k.lo;
@@ -9597,7 +9678,7 @@ bool Executable::memo(IR::Function& f, int level) {
         if (level <= 0 || p->key_mem == p->key) break;
     }
     if (all && f.c_runtime && !make_key(true)) return delete p, false;
-    if (disk) {
+    if (disk && !imports) {
         p->owned = read_memo_file(fm->disk + p->key.hex());
         auto* out = p->owned.empty() ? nullptr : new FuncCode;
         if (out && !decode_code(p->owned, p->refs, *out)) {
@@ -9621,7 +9702,7 @@ bool Executable::memo(IR::Function& f, int level) {
         std::memcpy(p->pack_key.data() + 8, &k.hi, 8);
         auto it = cc->old.find(p->pack_key);
         auto* out = it == cc->old.end() ? nullptr : new FuncCode;
-        if (out && !decode_code(it->second, p->refs, *out)) {
+        if (out && !(cc->verify ? decode_code(it->second, p->refs, *out, &p->stored) : decode_memo(it->second, p->refs, f, *out))) {
             delete out;
         } else if (out && !cc->verify) {
             ++cc->hits;
@@ -9638,23 +9719,27 @@ bool Executable::memo(IR::Function& f, int level) {
         }
     }
     if (!all && fm->record.empty() && p->stored.empty()) return delete p, false;
+    p->imports = imports;
     f.memo = p;
     return false;
 }
 
 static void memo_done(const Function& f, MemoPending& p, const FuncCode& out) {
     FuncMemo* fm = func_memo;
-    if (!f.local_consts.empty() || f.asm_impossible_at || !out.asm_calls.empty()) return;
+    if (p.from_pack) {
+        if (encode_memo(f, out, p.refs) != p.stored)
+            fatal("FTLC_CACHE_VERIFY: the cached code of '{}' differs from its code generated now", f.name);
+        return;
+    }
+    if (!f.local_consts.empty() || f.asm_impossible_at || !out.asm_calls.empty() || p.imports) return;
     if (p.stored.empty() && fm->disk.empty() && fm->record.empty()) return;
     CodeRefs mem = f.byte_loop && !p.mem.empty() ? memo_refs_mem(p) : CodeRefs();
     String now = encode_code(out, f.byte_loop && !p.mem.empty() ? mem : p.refs);
     Hash128 key = f.byte_loop ? p.key_mem : p.key;
     if (!p.stored.empty()) {
         if (now != p.stored || (p.stored_key != Hash128{} && key != p.stored_key))
-            fatal("{} of '{}' differs from its code generated now",
-                  p.from_pack ? "FTLC_CACHE_VERIFY: the cached code" : "FTLC_RTMEMO_VERIFY: the memo's code",
-                  f.name);
-        if (!p.from_pack) ++fm->hits;
+            fatal("FTLC_RTMEMO_VERIFY: the memo's code of '{}' differs from its code generated now", f.name);
+        ++fm->hits;
         return;
     }
     if (!fm->disk.empty()) write_file_atomically(fm->disk + p.key.hex(), now, true);
@@ -9706,8 +9791,7 @@ void Executable::take(IR::Function& f) {
     if (p && !p->pack_key.empty()) {
         ++func_code_cache->misses;
         generate(&f, *m_, opts_, out);
-        bool keep = f.local_consts.empty() && !f.asm_impossible_at && out.asm_calls.empty();
-        out.cached = {std::move(p->pack_key), keep ? encode_code(out, p->refs) : String(), {}};
+        out.cached = {std::move(p->pack_key), encode_memo(f, out, p->refs), {}};
     } else {
         code_of(f, *m_, opts_, out);
     }

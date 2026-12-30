@@ -94,11 +94,14 @@ goes on from there, if only files changed that also changed lately: it reads and
 - A changed header that other files read, other options, or the first use of a library header make it a full link.
 - A new `#include` of a file that no other source includes, or a `#define` that a header tests, make it read all files
   again. It still parses only those that changed lately.
+- After such a link, a second process gets ready in the background. It stands right before the files that changed since the
+  link before, so changing one file again and again is quickest. It shares most of its memory with the first one.
+- With `--cache`, only functions whose code can differ are optimized and generated again.
 - The process holds as much memory as the parser did: gigabytes for a program of a thousand files. It ends after an hour
   without a link, or within seconds when less than an eighth of the memory is available or `ftlc` is replaced.
 - It works with `--cache` too: a link that was done before is copied from the cache, and others go on from the process.
-- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on. For programs that use plugins it
-  is off.
+- `FTLC_NOCACHE=1` turns this off, `FTLC_RELINK=trace` says why a link could not go on, and how long each step took.
+  For programs that use plugins it is off.
 
 ## Language and target
 

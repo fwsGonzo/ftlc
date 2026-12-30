@@ -3048,9 +3048,9 @@ struct CacheSession {
         }
     }
     // For a link that goes on from the state of an earlier one.
-    void go_on() {
+    void go_on(bool links) {
         rec.again = true;
-        pack_reader = std::thread([this] { read_pack(); });
+        if (links) pack_reader = std::thread([this] { read_pack(); });
     }
     std::thread pack_reader;
     void pack_ready() {
@@ -3569,6 +3569,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Relink::before_parse(opt, plan, main_lines, *(front_units ? front_units : &no_units), lx, t0, t1);
     Program prog = parse(lx, user_start, cxx);
     Relink::parsed();
+    Ftl::lap("rest of the parser");
     if (c_cell) live_layout(prog);
     if (opt.test_crash == 1) raise(SIGSEGV);
     if (opt.test_crash == 2) Ftl::fatal("internal: a check failed (--test-crash=internal)");
@@ -3700,6 +3701,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         }
     }
     if (lo.reached) report_unused_functions(prog, reached);
+    Ftl::lap("lower");
     if (undefined_uses.empty()) release_ast();
     auto t3 = stamp();
     Ftl::LoopStats l3 = loops();
@@ -3744,6 +3746,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     if (cache_session) cache_session->pack_ready();
     if (facts) IR::Facts::on = true, IR::Facts::begin(mod);
     IR::optimize(mod, opt.opt_level, opt.emit_ir ? nullptr : &exe);
+    if (Ftl::laps_on && Backend::func_code_cache)
+        std::fprintf(stderr, "ftlc: relink: the code of %zu functions was in the cache, %zu were generated\n",
+                     Backend::func_code_cache->hits.load(), Backend::func_code_cache->misses.load());
     if (exe.memo_on && memo.verify)
         std::fprintf(stderr, "ftlc: runtime memo: %zu functions verified\n", memo.hits.load());
     if (facts) IR::Facts::write(opt.facts, mod, opt.opt_level);
@@ -3841,6 +3846,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::Backend::macos_dylibs = opt.dylibs;
 #endif
     exe.write(opt.output.c_str());
+    Ftl::lap("write the output");
     Ftl::output_copy = nullptr;
     if (cache_session) cache_session->wrote(opt.native_object ? 'f' : 'x', opt.output, std::move(exe_bytes));
     {

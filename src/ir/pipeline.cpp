@@ -1125,6 +1125,7 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         if (combine_sincos(f, sincos)) eliminate_dead_code(f);
         list_calls(f);
     });
+    lap("first cleanup of each function");
     if (level >= 2) {
         Vec<Function*> candidates;
         compute_write_summaries(m, &candidates);
@@ -1138,16 +1139,21 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         }
     }
     bool new_noreturn = infer_noreturn(m);
+    lap("write summaries, noreturn");
     if (level >= 2 && inline_calls(m)) {
         mark_allocators();
         fold_unwritten_globals(m);
     }
+    lap("drop what is not called, unwritten globals");
     if (level >= 2) propagate_constant_arguments(m);
+    lap("constant arguments");
     pass_in_registers(m);
     if constexpr (target_has_two_word_return) return_in_registers(m);
     else
         for (Function* f : m.funcs) f->reg_ret = false;
+    lap("arguments in registers");
     if (level >= 2) compute_no_capture(m);
+    lap("no-capture");
     for (Function* f : m.funcs) f->calls.clear();
     for (Function*& s : sincos)
         if (!contains(m.funcs, s)) s = nullptr;
@@ -1160,7 +1166,9 @@ void optimize(Module& m, int level, FunctionSink* sink) {
             }
     if (sink) sink->begin(m);
     memo_lookup(m, sink, level);
+    lap("look for the code of functions");
     Vec<i32> rep_of = sink && sink->copies && !Facts::on ? identical_functions(m) : Vec<i32>(m.funcs.size(), -1);
+    lap("identical functions");
     bool verify = verify_memos();
     auto phase = [&](Function& f) {
         optimize_function(m, f, level, sincos, memset_fn, memmove_fn, new_noreturn);
@@ -1185,6 +1193,7 @@ void optimize(Module& m, int level, FunctionSink* sink) {
                 release_body(f);
             } else phase(f);
         }
+    lap("optimize functions and generate their code");
     resolve_local_constants(m);
 }
 

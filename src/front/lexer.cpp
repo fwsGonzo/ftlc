@@ -1060,25 +1060,35 @@ static void append_finished(Vec<Token>& out, LexResult& lx, Vec<Token>& dst) {
 }
 
 bool lexer_kept() { return kept_lexer != nullptr; }
+bool lexer_stands(usize unit) { return kept_lexer && kept_lexer->unit == unit; }
 
-Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*decline)(const char* why)) {
+Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, usize stand, void (*decline)(const char* why)) {
     KeptLexer& k = *kept_lexer;
+    const bool near = k.earlier;
     Preprocessor& pp = k.pp;
     LexResult& lx = pp.lx;   // the parser's: it lends the object
     ProgramFiles& pf = *pp.program_files;
     auto r = std::make_unique<ChangedUnits>();
-    r->old_strings = k.strings, r->moved_from = k.moved_from, r->moved_to = std::move(k.moved_to);
     LexResult program(std::move(lx));
+    if (!near) k.from = k.strings, k.first_order = pf.order.size(), k.program = program.strings.size();
+    r->old_strings = k.from, r->moved_from = k.moved_from, r->moved_to = near ? k.earlier->moved_to : std::move(k.moved_to);
+    r->near = near, r->before = k.strings;
     lx = LexResult();
     lx.includes = program.includes;
     lx.strings.resize(k.strings);
-    for (usize s = 0; s < k.strings; ++s) lx.strings[s] = std::move(program.strings[r->string_of(u32(s))]);
+    for (usize s = 0; s < k.from; ++s) lx.strings[s] = std::move(program.strings[r->string_of(u32(s))]);
+    for (usize s = k.from; s < k.strings; ++s) lx.strings[s] = k.earlier->lx.strings[s];
     LexOptions was = std::move(lex_options);
     lex_options = std::move(k.options);
     for (StringView t : c_texts) lex_options.c_ranges.push_back({t.data(), t.data() + t.size()});
     lex_options.kept_units = 0;
     pp.macros = std::move(k.macros);
-    const usize unit = pp.unit_at, first_order = pf.order.size();
+    const usize unit = pp.unit_at, first_order = k.first_order, from = k.from;
+    if (near) {
+        pf.order.resize(first_order), pf.order.insert(pf.order.end(), k.order.begin(), k.order.end());
+        pp.copied_strings = std::move(k.copied_strings);
+    }
+    stand_at = stand;
     pf.unit_lines.resize(unit), pf.out_at.clear();
     pf.unit_read_sets.resize(min(unit, pf.unit_read_sets.size()));
     pf.unit_exact_reads.resize(min(unit, pf.unit_exact_reads.size()));
@@ -1086,6 +1096,7 @@ Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*de
     pp.dst = &lx.tokens;
     pp.begin_unit();
     pp.run();
+    stand_at = 0;
     if (!lx.plugin_uses.empty()) decline("a changed file uses a plugin");
     static const u32 imports[] = {interner().intern("__import"), interner().intern("__import_type")};
     if (any_of(lx.tokens, [](const Token& t) { return t.kind == Tok::Ident && (t.sym == imports[0] || t.sym == imports[1]); }))
@@ -1103,18 +1114,21 @@ Unique<ChangedUnits> lex_changed_units(const Vec<StringView>& c_texts, void (*de
     // Where each string would be if all units were lexed at once: 1: said in files, 2: others, 3: joined from several,
     // 4: made later. Those of the changed units follow the others of their kind.
     constexpr u64 kind = u64{1} << 40, changed = u64{1} << 39;
-    r->ranks.resize(program.strings.size());
+    r->ranks.resize(k.program);
     for (usize s = 0; s < r->ranks.size(); ++s)
         r->ranks[s] = s | (s < k.moved_from ? 0 : s < k.moved_from + k.copied ? 1 : s < k.others_end ? 2 : s < k.end ? 3 : 4) * kind;
-    Vec<u32> to = pp.unit_string_order(u32(k.strings), order);
-    for (u32 t : to) r->new_ranks.push_back((t - k.strings < pp.copied_strings.size() ? 1 : 2) * kind | changed | t);
+    Vec<u32> to = pp.unit_string_order(u32(from), order);
+    for (u32 t : to) r->new_ranks.push_back((t - from < pp.copied_strings.size() ? 1 : 2) * kind | changed | t);
     finish_tokens(lx.tokens, lx, 0, true);
-    for (usize s = k.strings + to.size(); s < lx.strings.size(); ++s) r->new_ranks.push_back(3 * kind | changed | s);
+    // (those of the units before have the ranks that the earlier link gave them)
+    r->joined = near ? k.earlier->joined + k.earlier->lx.strings.size() : 0;
+    for (usize s = from + to.size(); s < lx.strings.size(); ++s) r->new_ranks.push_back(3 * kind | changed | (r->joined + s));
     lex_options = std::move(was);
 
-    for (usize s = 0; s < k.strings; ++s) program.strings[r->string_of(u32(s))] = std::move(lx.strings[s]);
+    for (usize s = 0; s < k.from; ++s) program.strings[r->string_of(u32(s))] = std::move(lx.strings[s]);
     r->lx = std::move(lx);
     lx = std::move(program);
+    if (kept_lexer != &k) kept_lexer->earlier = r.get();
     return r;
 }
 

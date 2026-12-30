@@ -1853,6 +1853,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 }
         }
     }
+    if (!vector_only) lap("inline: vector instructions, call lists");
     auto sccs = call_graph_sccs(m, calls, keep.empty() ? nullptr : &keep);
     u32 n = 0;
     for (auto& scc : sccs)
@@ -1949,6 +1950,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         }
     };
     Vec<Vec<u32>> callee_ids(n);
+    if (!vector_only) lap("inline: call graph");
     Function* strlen_fn = nullptr;
     if (!vector_only)
         for (Function* f : all)
@@ -2718,6 +2720,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         for (DeferredTask* t : lists) helpers.wait(t);
     };
     Vec<Vec<u32>> waves(levels);
+    if (!vector_only) lap("inline: sizes");
     for (usize s = 0; s < sccs.size(); ++s) waves[level[s]].push_back(u32(s));
     for (Vec<u32>& wave : waves) {
         u64 work = 0;
@@ -2745,6 +2748,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             dead_delta[s] = {};
         }
     }
+    if (!vector_only) lap("inline: waves");
     bool any = any_of(scc_changed, [](u8 c) { return c != 0; });
     if (vector_only && !any) return false;
     Vec<Vec<Inst*>> guard_calls(vector_only ? 0 : m.funcs.size());
@@ -2909,6 +2913,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             if (m.funcs[k]->late_size) rescan(k), m.funcs[k]->late_size = 0;
         any |= !lates.empty();
     }
+    if (!vector_only) lap("inline: guards, late calls");
     if (!any) return false;
     drop_uncalled_functions(m, callees, &calls.positions());
     m.global_uses_ready = !vector_only;

@@ -832,13 +832,15 @@ struct IncludePlan : Ftl::ProgramFiles {
         *to = f;
         return nullptr;
     }
+    UnorderedMap<u32, u32> first_root;   // of units that changed: the file that has the lines before their text
     const char* change_unit(usize unit, StringView src) {
         UnitFiles& u = units[unit];
-        const u32 heads = u.root < head_lines.size() ? head_lines[u.root] : 0;
+        if (auto it = first_root.find(u.root); it != first_root.end()) u.root = it->second;
+        const u32 old = u.root, heads = old < head_lines.size() ? head_lines[old] : 0;
         u32 f = 0;
         id.push_back(u32(id_file.size())), id_file.push_back(u32(paths.size()));
         if (const char* why = replace_file(u.root, src, &f)) return why;
-        u.root = f, u.main_line = late_files.back().second + heads;
+        u.root = f, u.main_line = late_files.back().second + heads, first_root[f] = old;
         return nullptr;
     }
     // The files that are a header, given by its canonical path. (What identity() says of it can be another file's by now.)
