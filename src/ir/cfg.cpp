@@ -436,6 +436,9 @@ void release_body(Function& f) {
         fl.blocks = b;
 #endif
     }
+    leave_body(f);
+}
+void leave_body(Function& f) {
     Vec<Block*>().swap(f.blocks);
     Vec<DomKid>().swap(f.dom_kids);
     Vec<BlockFreq>().swap(f.block_freq);

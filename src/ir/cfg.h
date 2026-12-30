@@ -229,6 +229,7 @@ void split_critical_edges(Function& f);
 void repair_counts(Function& f);
 void compact_ids(Function& f);
 void release_body(Function& f);
+void leave_body(Function& f);   // without its memory
 void compute_loop_depth(Function& f);
 
 void compute_block_freq(Function& f);

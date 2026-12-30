@@ -97,6 +97,9 @@ goes on from there, if only files changed that also changed lately: it reads and
 - After such a link, a second process gets ready in the background. It stands right before the files that changed since the
   link before, so changing one file again and again is quickest. It shares most of its memory with the first one.
 - With `--cache`, only functions whose code can differ are optimized and generated again.
+- Such links also keep what cleaning up each function and inlining into it gave, and do that again only where the code or
+  something it depends on changed. These results take up to an eighth of the memory, about 1.3 GB for a program of a
+  thousand files. `FTLC_CACHE_VERIFY=1` makes each of them again and stops if one differs.
 - The process holds as much memory as the parser did: gigabytes for a program of a thousand files. It ends after an hour
   without a link, or within seconds when less than an eighth of the memory is available or `ftlc` is replaced.
 - It works with `--cache` too: a link that was done before is copied from the cache, and others go on from the process.

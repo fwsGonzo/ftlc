@@ -572,6 +572,7 @@ struct Function {
     ThinVec<i32> local_const_globals;
     ThinVec<u32> lines;
     Vec<DebugVar> debug_vars;
+    u64 uid = 0, facts = 0, state = 0, body = 0, body_facts = 0;   // hashes for kept results: ir/kept.h
 
     Inst* new_inst(Op op, Ty ty) {
         BodyFreeLists& fl = body_free_lists;
@@ -606,7 +607,7 @@ struct Function {
     }
 };
 #ifndef FTL_CHECKED
-static_assert(sizeof(void*) != 8 || sizeof(Function) == 512 + 2 * sizeof(String), "Function: 560 bytes (ftlc)");
+static_assert(sizeof(void*) != 8 || sizeof(Function) == 552 + 2 * sizeof(String), "Function: 600 bytes (ftlc)");
 #endif
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Inst*) { return usize(f.next_id); }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Block*) { return f.blocks.size(); }
@@ -932,6 +933,7 @@ struct Module {
     Vec<Pair<i32, i32>> debug_globals;
 };
 
+i32 pooled_constant(const Module& m, const u8* bytes, u32 size);   // -1: the program has no such constant
 i32 pool_constant(Module& m, const u8* bytes, u32 size);
 i32 pool_constant(const Module& m, Function& f, const u8* bytes, u32 size);
 const u8* vconst_bytes(const Module& m, const Function& f, const Inst* i);

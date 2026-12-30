@@ -142,12 +142,14 @@ void list_calls(Function& f);
 void list_calls_and_global_uses(Function& f, usize n);
 void check_calls(const Function& f);
 u8 scan_calls(const Function& f, Vec<Function*>& callees, u8& vector_insts);
-bool inline_calls(Module& m, bool vector_only = false, CallScan* scan = nullptr);
+class Kept;
+bool inline_calls(Module& m, bool vector_only = false, CallScan* scan = nullptr, Kept* kept = nullptr);
 void inline_call_sites(Function& f, const Vec<Inst*>& calls);
 bool splice_into_coroutine(const Function& g);
 bool split_coroutines(Module& m, int level);
 using FuncPositions = UnorderedMap<const Function*, u32>;
-void drop_uncalled_functions(Module& m, const Vec<Vec<Function*>>& callees, const FuncPositions* known_pos = nullptr);
+// reuse: the memory of their code.
+void drop_uncalled_functions(Module& m, const Vec<Vec<Function*>>& callees, const FuncPositions* known_pos = nullptr, bool reuse = true);
 struct InlineNote {
     String caller, callee;
     u32 size, limit;
@@ -156,6 +158,7 @@ struct InlineNote {
 };
 void collect_inline_notes(bool on);
 Vec<InlineNote> take_inline_notes();
+[[nodiscard]] bool collects_inline_notes();
 void cleanup_function(const Module& m, Function& f);
 bool scalarize_small_locals(Function& f);
 bool value_on_edge(const Block* b, const Block* q, const Inst* v, int depth, i64& out, bool decide);

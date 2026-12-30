@@ -15,6 +15,8 @@ near_copy() {   # after a link that said that it has one made: waits for it
     for _ in $(seq 300); do sock=$(ls "$tmp"/run/ftlc/*.near.sock 2> /dev/null); [ -S "$sock" ] && ! [ "$1" -nt "$sock" ] && return; sleep 0.01; done
     echo "FAIL ${n:-$name}: a near copy is not made"
 }
+# With "+verify", each result that is kept from the link before (src/ir/kept.h) is made again, and has to be the same.
+if [ "${relink_one:-}" ] && [[ $1 = *+verify ]]; then export FTLC_CACHE_VERIFY=1; set -- "${1%+verify}"; v=" verify"; fi
 if [ "${relink_one:-}" ] && [[ $1 = cases* ]]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     mkdir -m 700 "$tmp/run" "$tmp/p" && cd "$tmp/p" || exit 2
@@ -48,11 +50,11 @@ if [ "${relink_one:-}" ] && [[ $1 = cases* ]]; then
         elif [ $rc = 0 ] && ! cmp -s out resumed; then echo "FAIL $n: $1: other bytes"
         else echo "ok $n: $1"; fi
         build b.cpp c.cpp d.c; echo "int again_$RANDOM;" >> b.cpp; build b.cpp; link log   # a copy that stays
-        near=${n#*+near}; [ "$near" = "$n" ] && return   # and a near one, before b.cpp or c.cpp
+        local c=${n% verify}; near=${c#*+near}; [ "$near" = "$c" ] && return   # and a near one, before b.cpp or c.cpp
         echo "int near_$RANDOM;" >> $near.cpp; build $near.cpp; link log; rc=$?
         near_copy log $rc || [ $near = b ] || [ $rc != 0 ] || echo "FAIL $n: $1: no near copy: $(grep relink: log | head -2 | tr '\n' ' ')"
     }
-    n=$1
+    n=$1${v:-}
     sed -i 's/late 0/late 1/' late.h; build b.cpp c.cpp; check "a header of the last files" "read only"
     echo 'inline int later(int x) { return x * 3; }' >> late.h; sed -i 's/twice(v/later(v/' b.cpp; build b.cpp c.cpp; check "a header with a new function" "read only"
     sed -i 's/ONE 1/ONE 5/' one.h; build d.c; check "a header of a C file" "read only"
@@ -67,7 +69,7 @@ if [ "${relink_one:-}" ] && [[ $1 = cases* ]]; then
     sed -i 's/x + 40/x + 41/' lib/m1.cpp; archive; check "a member of an archive" -
     sed -i 's/x + extra/x * extra/' e.cpp; build e.cpp; check "a file that is not among the last" -
     echo 'int nowhere(int); int nw = nowhere(1);' >> b.cpp; build b.cpp; check "a name that nothing defines" -
-    if [ "$1" = cases+cache ]; then
+    if [ "$1${v:-}" = cases+cache ]; then
         sed -i '/nowhere/d; $d' b.cpp; build b.cpp; link log; cp out was; echo 'int q = 1;' >> b.cpp; build b.cpp; link log
         sed -i '$d' b.cpp; build b.cpp; link log
         if grep -q 'went on' log; then echo "FAIL $n: a link that was done before ran again"; elif cmp -s out was; then echo "ok $n: a link that was done before"; else echo "FAIL $n: a link that was done before: other bytes"; fi
@@ -78,7 +80,7 @@ if [ "${relink_one:-}" ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     cp -r "$1" "$tmp/p" && mkdir -m 700 "$tmp/run" && cd "$tmp/p" || exit 2
     export XDG_RUNTIME_DIR=$tmp/run FTLC_RELINK=test
-    name=$(basename "$1")
+    name=$(basename "$1")${v:-}
     flags=$(cat flags 2>/dev/null)
     files=$(ls *.cpp *.c 2>/dev/null)
     for f in $files; do "$cc" -w $flags -c "$f" 2> /dev/null || { echo "skip $name: $f"; exit 0; }; done
@@ -106,17 +108,18 @@ if [ "${relink_one:-}" ]; then
             grep -v '^ftlc: relink' log2 > a; grep -v '^ftlc: relink' log3 > b
             if [ $rc != $rc3 ] || ! cmp -s a b; then echo "FAIL $name $f: status $rc and $rc3, or other messages"
             elif [ $rc = 0 ] && ! { run ran2; cmp -s ran ran2; }; then echo "FAIL $name $f: the program does something else"
-            elif cmp -s out resumed; then echo "ok $name $f $last$(grep -q near log2 && echo " near")$(grep -q 'read only' log2 || echo " (all read again: $(grep relink: log2 | head -1))")"; else echo "FAIL $name $f: other bytes"; fi
+            elif [ -z "${v:-}" ] && grep -q 'kept results: cleanup of 0 functions of [1-9]' log2; then echo "FAIL $name $f: no kept results"
+            elif cmp -s out resumed; then echo "ok $name $f $last$(grep -q near log2 && echo " near")$(grep -q 'cleanup of [1-9]' log2 && echo " kept")$(grep -q 'read only' log2 || echo " (all read again: $(grep relink: log2 | head -1))")"; else echo "FAIL $name $f: other bytes"; fi
         fi
         cp "$tmp/was" "$f"; "$cc" -w $flags -c "$f"
       done
     done
     exit 0
 fi
-[ $# -gt 0 ] || set -- cases cases+cache cases+nearb cases+nearc cases+cache+nearc "$here"/multi/*/
+[ $# -gt 0 ] || { set -- cases cases+cache cases+nearb cases+nearc cases+cache+nearc "$here"/multi/*/; set -- "$@" "${@/%/+verify}"; }
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 relink_one=1 xargs -d '\n' -P "$((($(nproc) + 3) / 4))" -n 1 "$0" "$cc" < <(printf '%s\n' "$@") > "$log" 2>&1
 grep -v '^ok' "$log"
-echo "$(grep -c '^ok.* 3 near' "$log") of $(grep -c '^ok.* 3\b' "$log") third links went on from a near copy"
+echo "$(grep -c '^ok.* 3 near' "$log") of $(grep -c '^ok.* 3\b' "$log") third links went on from a near copy, $(grep -c '^ok.* kept' "$log") used kept results"
 echo "$(grep -c '^ok' "$log") passed, $(grep -c '^FAIL' "$log") failed, $(grep -c '^skip' "$log") skipped"
 ! grep -qv '^ok\|^skip' "$log"

@@ -76,6 +76,7 @@
 #include "ir/value_tables.cpp"
 #include "ir/register_args.cpp"
 #include "ir/prepare_codegen.cpp"
+#include "ir/kept.cpp"
 #include "ir/pipeline.cpp"
 #include "ir/inline.cpp"
 #include "ir/coroutines.cpp"

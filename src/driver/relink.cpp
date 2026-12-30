@@ -534,6 +534,11 @@ bool leave(bool plugins) {
         globfree(&others);
         if (!room()) return say("not enough free memory to keep the parsed files"), false;
     }
+    // All links that go on from the copy keep results of the passes here, and so does this one. (Linux makes the pages when
+    // they are written.)
+    if (void* shared = mmap(nullptr, Ftl::IR::KeptStore::bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        shared != MAP_FAILED)
+        Ftl::IR::kept_store = new Ftl::IR::KeptStore(shared, usize(total) / 8);
     std::fflush(nullptr);
     if (fork() != 0) return false;
     serve();
@@ -621,6 +626,8 @@ int start(const Options& opt) {
     quick = mode && std::strcmp(mode, "test") == 0;
     trace = quick || (mode && std::strcmp(mode, "trace") == 0);
     Ftl::laps_on = trace && !quick;
+    const char* verify = std::getenv("FTLC_CACHE_VERIFY");
+    Ftl::IR::kept_trace = trace, Ftl::IR::kept_verify = verify && *verify && std::strcmp(verify, "0") != 0;
     if ((no && *no && std::strcmp(no, "0") != 0 && !quick) || !uncached_variable().empty()) return -1;
     if (opt.jit_image || opt.emit_ir || !opt.emit_function.empty() || opt.syntax_only
         || opt.preprocess || opt.assembly || opt.compile_only || opt.deps || opt.plugin_trace || !opt.facts.empty()

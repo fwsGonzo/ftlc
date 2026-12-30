@@ -11,6 +11,7 @@
 #include "ir/alias.h"
 #include "ir/cfg.h"
 #include "ir/facts.h"
+#include "ir/kept.h"
 #include "ir/util.h"
 
 namespace Ftl::IR {
@@ -978,6 +979,22 @@ static void memo_lookup(Module& m, FunctionSink* sink, int level) {
         if (f->c_runtime) sink->memo(*f, level);
 }
 
+// What passes read that is not of a function, a global or a string.
+static u64 options_hash(const Module& m, int level) {
+    Hasher h;
+    h.add_u64(m.isa).add_u64(u64(level) | u64(m.avx2) << 8 | u64(m.zmm) << 9 | u64(m.popcnt) << 10 | u64(m.fma) << 11
+                             | u64(m.avx512) << 12 | u64(m.no_rvv) << 13 | u64(m.null_checks) << 14 | u64(m.switch_hints) << 15
+                             | u64(m.coroutines) << 16 | u64(m.gnu_vectors) << 17 | u64(m.exc_flag >= 0) << 18
+                             | u64(m.lazy_guards) << 19 | u64(m.main != nullptr) << 20 | u64(signed_wrap) << 21
+                             | u64(rounding_math) << 22);
+    if (m.exc_flag >= 0) h.field(m.globals[m.exc_flag].name);
+    for (const Function* f : m.funcs)
+        if (f->is_runtime && (f->name.starts_with("__ftl_sincos") || f->name == "__ftl_fd_write" || f->name == "memcpy" || f->name == "memmove"
+                              || f->name == "memset"))
+            h.field(f->name).add_u64(u64(f->user_body) | f->params.size() << 1);
+    return h.finish().lo;
+}
+
 void optimize(Module& m, int level, FunctionSink* sink) {
     auto mark_allocators = [&] {
         bool own_malloc = any_of(m.funcs, [](const Function* f) {
@@ -1117,13 +1134,37 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         for (Function* f : m.funcs)
             if (f->is_runtime && f->name == "__ftl_sincosf2") sincos[0] = f;
             else if (f->is_runtime && f->name == "__ftl_sincos2") sincos[1] = f;
+    Unique<Kept> kept;
+    if (kept_store && level >= 2 && !m.profiled && !coroutines && !Facts::on && !sanitize.checks && !collects_inline_notes()) {
+        kept = std::make_unique<Kept>(m, options_hash(m, level));
+        kept->take_facts(true);
+        lap("name what kept code names");
+    }
     for_each_function(m, m.funcs, [&](Function& f) {
+        Hash128 key;
+        u64 was = 0, lowered = 0;
+        if (kept && kept->can_take(f) && !kept->encode(f, &lowered).empty()) {
+            key = kept->key("cleaned", lowered);
+            if (StringView r = kept->store.find(key); r.size() == 8) std::memcpy(&was, r.data(), 8);
+            if (was && !kept_verify && kept->take_body(f, was)) {
+                list_calls(f);   // (cleanup may have had nothing to change)
+                return void(++kept_counts.cleaned);
+            }
+        }
         end_noreturn_blocks(f);
         fold_unreachable(f);
         cleanup_function(m, f);
         if (level >= 2 && eliminate_tail_recursion(f)) cleanup_function(m, f);
         if (combine_sincos(f, sincos)) eliminate_dead_code(f);
         list_calls(f);
+        if (key == Hash128{}) return;
+        ++kept_counts.not_cleaned;
+        StringView code = kept->encode(f);
+        if (code.empty()) return;
+        if (was && was != f.body) fatal("internal: the kept code of {} differs from what cleanup makes now", f.name);
+        if (was) return;
+        kept->put_body(f.body, code);
+        kept->store.add(key, {reinterpret_cast<const char*>(&f.body), 8});
     });
     lap("first cleanup of each function");
     if (level >= 2) {
@@ -1132,6 +1173,7 @@ void optimize(Module& m, int level, FunctionSink* sink) {
         if (!candidates.empty()) {
             FunctionSizes sizes = std::move(m.function_sizes);
             for_each_function(m, candidates, [&](Function& f) {
+                f.body = 0;
                 if (hoist_loop_invariants(m, f, true)) simplify_cfg(f);
                 list_calls(f);
             });
@@ -1140,11 +1182,18 @@ void optimize(Module& m, int level, FunctionSink* sink) {
     }
     bool new_noreturn = infer_noreturn(m);
     lap("write summaries, noreturn");
-    if (level >= 2 && inline_calls(m)) {
+    if (kept) kept->take_facts(false), lap("facts");
+    if (level >= 2 && inline_calls(m, false, nullptr, kept.get())) {
         mark_allocators();
         fold_unwritten_globals(m);
     }
     lap("drop what is not called, unwritten globals");
+    if (kept_trace && kept) {
+        const KeptCounts& c = kept_counts;
+        std::fprintf(stderr, "ftlc: relink: kept results: cleanup of %llu functions of %llu, sizes of %llu, inlining into %llu; %llu MB\n",
+                     (unsigned long long)c.cleaned, (unsigned long long)(c.cleaned + c.not_cleaned), (unsigned long long)c.sized,
+                     (unsigned long long)c.inlined, (unsigned long long)(kept_store->used() >> 20));
+    }
     if (level >= 2) propagate_constant_arguments(m);
     lap("constant arguments");
     pass_in_registers(m);

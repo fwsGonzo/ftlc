@@ -3,6 +3,7 @@
 
 #include "ir/cfg.h"
 #include "ir/facts.h"
+#include "ir/kept.h"
 #include "ir/passes.h"
 #include "ir/util.h"
 #include "ir/x86_vops.h"
@@ -1527,6 +1528,7 @@ bool target_mismatch(const Function& g, const Function& f) {
 }
 }
 void collect_inline_notes(bool on) { inline_notes_on = on; }
+bool collects_inline_notes() { return inline_notes_on; }
 Vec<InlineNote> take_inline_notes() {
     Guard lock(inline_notes_mu);
     return std::move(inline_notes);
@@ -1654,7 +1656,36 @@ static Pair<u64, u64> profile_thresholds(const Module& m) {
     return {hot, cold};
 }
 
-bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
+namespace {
+// What the inliner read of how many calls a function has: the counts with which it decides the same.
+struct CountRange {
+    i64 lo = INT32_MIN, hi = INT32_MAX;
+    [[nodiscard]] bool has(i64 v) const { return lo <= v && v <= hi; }
+    [[nodiscard]] bool any() const { return lo != INT32_MIN || hi != INT32_MAX; }
+};
+struct CallCount {
+    i64 is, change;   // the count, and what of that this step added
+    CountRange* read;
+    [[nodiscard]] bool operator<=(i64 n) const {
+        if (read) is <= n ? void(read->hi = min(read->hi, n - change)) : void(read->lo = max(read->lo, n + 1 - change));
+        return is <= n;
+    }
+    [[nodiscard]] bool operator>(i64 n) const { return !(*this <= n); }
+    [[nodiscard]] bool operator==(i64 n) const { return *this <= n && *this > n - 1; }
+    [[nodiscard]] CallCount operator-(i64 n) const { return {is - n, change - n, read}; }
+};
+struct CountsRead {
+    CountRange sites, live, local;
+};
+// What a step of the inliner read of other functions, for its kept result.
+struct InlineReads {
+    UnorderedMap<u32, CountsRead> counts;
+    Vec<Function*> inlined;
+    bool no_function = false;   // it changed what others read
+};
+}
+
+bool inline_calls(Module& m, bool vector_only, CallScan* scan, Kept* kept) {
     constexpr u32 always_inline_cost = 12;
     constexpr u32 cold_inline_cost = 32;
     constexpr u32 inline_limit = 60;
@@ -1896,10 +1927,12 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     Vec<u64> frame_of(n + 1, 0);
     Vec<u64> param_mem(n + 1, 0);
     Vec<u8> loopy(n + 1, 0);
-    Vec<u8> float_leaf(n + 1, 0);
+    Vec<u8> float_leaf(n + 1, 0), ai_wrapper(n + 1, 0);
+    Vec<u8> may_float(kept ? n + 1 : 0, 1);   // 0: not a float_leaf, whatever its callees are
     auto compute_float_leaf = [&](Function* f) {
         usize k = id(f);
         if (size_of[k] > float_leaf_loop_limit) return;
+        if (kept && !may_float[k]) return void(float_leaf[k] = 0);
         u32 fops = 0;
         bool calls = false;
         for (const Inst* i : insts_of(*f)) {
@@ -1912,6 +1945,17 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             fops += i->op == Op::FAdd || i->op == Op::FSub || i->op == Op::FMul || i->op == Op::FDiv;
         }
         float_leaf[k] = !calls && fops >= 4 && !has_cycle(*f);
+    };
+    auto find_may_float = [&](const Function* f) {
+        usize k = id(f);
+        may_float[k] = 1;
+        if (size_of[k] > float_leaf_loop_limit) return;
+        u32 fops = 0;
+        for (const Inst* i : insts_of(*f)) {
+            if (i->op == Op::Syscall && !is_asm(i, AsmOp::AtomicLoad) && !is_asm(i, AsmOp::AtomicStore)) return void(may_float[k] = 0);
+            fops += i->op == Op::Call ? 4 : i->op == Op::FAdd || i->op == Op::FSub || i->op == Op::FMul || i->op == Op::FDiv;
+        }
+        may_float[k] = fops >= 4 && !has_cycle(*f);
     };
     UnorderedSet<const Inst*> late_calls;
     Mutex late_mu;
@@ -1930,9 +1974,11 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             return extra;
         };
         size_of[k] = code_size(*f, !vector_only) + kept_strlen() + f->late_size;
+        bool changed = false;
         if (!vector_only && size_of[k] > inline_limit
             && size_of[k] <= (f->declared_inline ? const_arg_inline_limit : single_site_limit)
             && scalarize_small_locals(*f)) {
+            changed = true;
             number_blocks(*f);
             size_of[k] = code_size(*f) + kept_strlen() + f->late_size;
         }
@@ -1943,20 +1989,81 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             branchy[k] = branch_params(*f);
         if (!vector_only && size_of[k] > inline_limit && size_of[k] <= loop_hinted_limit)
             loop_bounds[k] = loop_bound_params(*f);
+        if (kept) find_may_float(f);
         if (leaf_flags && !vector_only) compute_float_leaf(f);
         if (size_of[k] <= cold_inline_cost) {
             leaf[k] = 1;
             for (const Inst* i : insts_of(*f)) leaf[k] &= i->op != Op::Call;
         }
+        return changed;
     };
+    // What the inliner knows about a function, as words of a kept result.
+    constexpr usize known_words = 6;
+    auto known = [&](usize k, u64* w, bool set) {
+        auto word = [&](auto put) {
+            u64 v = set ? *w : 0;
+            put(v), *w++ = v;
+        };
+        auto field = [&](u64& v, auto& x, int at, int bits) {
+            if (set) x = std::remove_reference_t<decltype(x)>(bits == 64 ? v : v >> at & ((u64{1} << bits) - 1));
+            else v |= u64(x) << at;
+        };
+        word([&](u64& v) { field(v, frame_of[k], 0, 64); });
+        word([&](u64& v) { field(v, param_mem[k], 0, 64); });
+        word([&](u64& v) { field(v, branchy[k], 0, 64); });
+        word([&](u64& v) { field(v, loop_bounds[k], 0, 64); });
+        word([&](u64& v) { field(v, size_of[k], 0, 32), field(v, leaf[k], 32, 1), field(v, sized[k], 33, 1), field(v, zmm[k], 34, 1); });
+        word([&](u64& v) {
+            field(v, intrinsic[k], 0, 1), field(v, runtime_vector[k], 1, 1), field(v, loopy[k], 2, 1);
+            field(v, float_leaf[k], 3, 1), field(v, ai_wrapper[k], 4, 1), field(v, may_float[k], 5, 1);
+        });
+    };
+    Vec<u64> before(kept ? n + 1 : 0, 0);   // hashes of each function before its step; 0: its step is not kept
+    u64 all_read = 0;                       // what steps read that is of no function that they name
     Vec<Vec<u32>> callee_ids(n);
     if (!vector_only) lap("inline: call graph");
     Function* strlen_fn = nullptr;
     if (!vector_only)
         for (Function* f : all)
-            if (is_strlen(f)) finish_function(strlen_fn = f, false);
+            if (is_strlen(f)) {
+                strlen_fn = f;
+                if (kept && !kept->encode(*f).empty()) before[id(f)] = kept->code_hash(*f);
+                finish_function(f, false);
+            }
+    if (kept) {
+        all_read = Hasher().add_u64(m.avx512 | any_zmm.load() << 1 | u64(strlen_fn != nullptr) << 2)
+                       .add_u64(strlen_fn ? size_of[id(strlen_fn)] : 0).finish().lo;
+    }
+    // finish_function, or what it found out in an earlier link.
+    auto finish_kept = [&](Function& f, usize k) {
+        if (!kept->can_take(f) || (!f.body && kept->encode(f).empty())) return void(finish_function(&f, false));
+        before[k] = Hasher().add_u64(kept->code_hash(f)).add_u64(all_read).add_u64(intrinsic[k] | runtime_vector[k] << 1).finish().lo | 1;
+        Hash128 key = kept->key("sized", before[k]);
+        StringView was = kept->store.find(key);
+        u64 w[known_words + 1];
+        if (was.size() == sizeof w && !kept_verify) {
+            std::memcpy(w, was.data(), sizeof w);
+            const bool other = f.body != w[known_words];
+            if (kept->take_body(f, w[known_words])) {
+                if (other) list_calls(f);
+                known(k, w, true);
+                return void(++kept_counts.sized);
+            }
+        }
+        ++kept_counts.not_sized;
+        if (finish_function(&f, false)) {
+            StringView code = kept->encode(f);
+            if (code.empty()) return void(before[k] = 0);
+            kept->put_body(f.body, code);
+        }
+        known(k, w, false), w[known_words] = f.body;
+        StringView now(reinterpret_cast<const char*>(w), sizeof w);
+        if (was.empty()) kept->store.add(key, now);
+        else if (kept_verify && was != now) fatal("internal: what is kept of the size of {} differs from what it is now", f.name);
+    };
     for_each_function(m, all, [&](Function& f, usize k) {
-        if ((!vector_only || intrinsic[k] || forced(&f)) && &f != strlen_fn) finish_function(&f, false);
+        if (kept && &f != strlen_fn) finish_kept(f, k);
+        else if ((!vector_only || intrinsic[k] || forced(&f)) && &f != strlen_fn) finish_function(&f, false);
         if (u32 p = calls.position(&f); p != ~u32{0})
             for (Function* g : calls.of_listed(p)) callee_ids[k].push_back(u32(id(g)));
     });
@@ -1973,7 +2080,6 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     && local_arg_credit(i, param_mem[g], all[g]->in_class))
                     ++local_sites[g];
     Vec<u8> recursive(n + 1, 0);
-    Vec<u8> ai_wrapper(n + 1, 0);
     for (auto& scc : sccs) {
         for (Function* f : scc)
             if (scc.size() > 1) recursive[id(f)] = 1;
@@ -1997,7 +2103,10 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     auto calls_itself = [](const Function* g) {
         return any_inst(*g, [g](const Inst* i) { return i->op == Op::Call && i->callee == g; });
     };
-    auto flat_entry = [&](const Vec<Function*>& scc, const UnorderedMap<const Function*, u32>& pos) -> Function* {
+    auto called_itself = [](const Function* g) {   // before anything was inlined into it
+        return any_of(g->calls, [g](const Inst* i) { return i->callee == g; });
+    };
+    auto flat_entry = [&](const Vec<Function*>& scc, const UnorderedMap<const Function*, u32>& pos, InlineReads* reads) -> Function* {
         Vec<u32> inside(scc.size(), 0);
         for (Function* f : scc) {
             if (size_of[id(f)] > single_site_loop_limit || f->calls_setjmp) return nullptr;
@@ -2006,7 +2115,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         }
         Function* entry = nullptr;
         for (usize k = 0; k < scc.size(); ++k)
-            if (call_sites[id(scc[k])] > inside[k]) {
+            if (usize g = id(scc[k]); CallCount{call_sites[g], 0, reads ? &reads->counts[u32(g)].sites : nullptr} > inside[k]) {
                 if (entry) return nullptr;
                 entry = scc[k];
             }
@@ -2042,8 +2151,236 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         }
         return entry;
     };
-    auto process = [&](usize s, TaskQueue& helpers) {
+    auto list_uses = [&m](Function& f) {
+        list_calls_and_global_uses(f, m.globals.size());
+    };
+    // Kept code that is not in memory yet: until something reads it, the function has what it had before the step. Most
+    // functions are not called any more when all calls are inlined.
+    struct Waiting {
+        u64 body = 0;
+        KeptWords rest;   // from its late calls on
+    };
+    Vec<Waiting> waiting(kept ? n + 1 : 0);
+    Vec<Mutex> waiting_mu(kept ? 256 : 0);
+    auto need = [&](Function* f) {
+        if (!kept || id(f) >= n) return;
+        Waiting& w = waiting[id(f)];
+        std::atomic_ref<u64> body(w.body);
+        if (!body.load(std::memory_order_acquire)) return;
+        Guard lock(waiting_mu[id(f) % waiting_mu.size()]);
+        if (!body.load(std::memory_order_relaxed)) return;
+        if (!kept->take_body(*f, w.body, false)) fatal("internal: kept code of {} is gone", f->name);
+        list_uses(*f);
+        if (u64 lates = w.rest.next()) {
+            UnorderedSet<i32> ids;
+            for (; lates; --lates) ids.insert(i32(w.rest.next()));
+            Guard lock_lates(late_mu);
+            for (const Inst* i : insts_of(*f))
+                if (ids.contains(i->id)) late_calls.insert(i);
+        }
+        body.store(0, std::memory_order_release);
+    };
+    // Steps that are kept: a call cycle, or one function of a cycle with many. One is the same as in an earlier link if its
+    // functions are, and all that it read of others.
+    enum Read : u64 { Members, Facts_, State, Unchanged, Counts = 4 };
+    struct KeptStep {
+        Hash128 key;
+        StringView was;   // the kept result; if it is used, words is what follows its reads and changes of counts
+        KeptWords words;
+        Vec<u64> out;     // a new one
+        bool used = false, writes = false;
+    };
+    Vec<u64> unchanged(kept ? n + 1 : 0, 0);   // hashes of the functions of such a large cycle, as they are before it
+    auto is_split = [&](usize s) { return !vector_only && sccs[s].size() >= split_scc; };
+    auto now_is = [&](const Function* g, u64 how, usize s) -> u64 {
+        if (how == Members) return 1;
+        if (how == Facts_) return g->facts;
+        usize k = id(g);
+        if (k >= n) return 0;
+        return how == Unchanged ? (scc_of[k] == s ? unchanged[k] : 0) : level[scc_of[k]] < level[s] ? g->state : 0;
+    };
+    auto dead_of = [&](usize k) {
+        auto it = dead_sites.find(u32(k));
+        return it == dead_sites.end() ? i64{0} : it->second;
+    };
+    auto same_reads = [&](KeptWords& w, usize s) {
+        for (u64 left = w.next(); left && w.ok; --left) {
+            const Function* g = kept->function(w.next());
+            u64 hash = w.next(), how = w.next();
+            if (!g || now_is(g, how & 3, s) != hash) return false;
+            if (!(how & Counts)) continue;
+            usize k = id(g);
+            for (i64 v : {i64(call_sites[k]), i64(call_sites[k]) - dead_of(k), i64(local_sites[k])}) {
+                u64 r = w.next();
+                if (!CountRange{i32(u32(r)), i32(u32(r >> 32))}.has(v)) return false;
+            }
+        }
+        return w.ok;
+    };
+    auto skip_rest = [](KeptWords& w) {   // of a function's result, after its body
+        for (usize k = 0; k < known_words; ++k) w.next();
+        for (int lists = 2; lists; --lists)
+            for (u64 k = w.next(); k; --k) w.next();
+    };
+    auto state_of = [&](const Function* f, u64 code) {
+        u64 is[known_words];
+        known(id(f), is, false);
+        Hasher h;
+        h.add_u64(code).add_u64(recursive[id(f)]);
+        for (u64 x : is) h.add_u64(x);
+        return code ? h.finish().lo | 1 : 0;
+    };
+    // Looks for a result of a step, and takes its changes of counts.
+    auto find_step = [&](usize s, std::span<Function* const> fs, u64 hash, KeptStep& step, UnorderedMap<u32, i32>& delta, Vec<u32>& dead, u8& changed) {
+        step.key = kept->key("inlined", hash);
+        int tries = 0;
+        for (step.was = kept->store.find(step.key); !step.was.empty(); step.was = ++tries < 8 ? kept->store.find(step.key, step.was) : StringView()) {
+            KeptWords w{step.was};
+            if (!same_reads(w, s)) continue;
+            if (kept_verify) return;
+            const KeptWords counts = w;
+            for (u64 k = w.next(); k; --k) w.next(), w.next();
+            for (u64 k = w.next(); k; --k) w.next();
+            w.next();
+            step.words = w;
+            bool all_there = true;
+            for (Function* f : fs) {
+                w.next(), all_there &= kept->has_body(*f, w.next());
+                skip_rest(w);
+            }
+            if (!all_there) continue;
+            w = counts;
+            for (u64 k = w.next(); k; --k) {
+                usize g = id(kept->function(w.next()));
+                delta[u32(g)] = i32(i64(w.next()));
+            }
+            for (u64 k = w.next(); k; --k) dead.push_back(u32(id(kept->function(w.next()))));
+            changed = u8(w.next());
+            step.used = true;
+            return;
+        }
+    };
+    // Takes what the inliner knows of the next function; its code waits. Gives the hash of its code.
+    auto take_result = [&](Function* f, KeptWords& w) {
+        const u64 code = w.next(), body = w.next();
+        KeptWords after = w;
+        skip_rest(w);
+        u64 is[known_words];
+        for (u64& x : is) x = after.next();
+        known(id(f), is, true);
+        Waiting& to = waiting[id(f)];
+        to.rest = after;
+        kept->take_flags(*f, body);
+        std::atomic_ref<u64>(to.body).store(body, std::memory_order_release);
+        return code;
+    };
+    auto calls_of = [&](std::span<Function* const> fs) {
+        Vec<Pair<Function*, bool>> called;
+        for (const Function* f : fs)
+            for (const Inst* i : f->calls) called.push_back({i->callee, inlining_edge(i)});
+        return called;
+    };
+    // The first part of a new result: what the step read, and how it changed the counts.
+    auto write_reads = [&](usize s, std::span<Function* const> fs, const InlineReads& reads, const Vec<Pair<Function*, bool>>& called,
+                           const UnorderedMap<u32, i32>& delta, const Vec<u32>& dead, u8 changed, Vec<u64>& out) {
+        if (reads.no_function) return false;
+        const bool split = is_split(s);
+        Vec<Pair<Function*, u64>> all_reads;
+        UnorderedMap<const Function*, u32> at;
+        auto add = [&](Function* g, u64 how) {
+            if (how == State && split && id(g) < n && scc_of[id(g)] == s) how = Unchanged;
+            auto [it, fresh] = at.try_emplace(g, u32(all_reads.size()));
+            if (fresh) all_reads.push_back({g, how});
+            else if (u64& h = all_reads[it->second].second; h == Facts_) h = how;
+        };
+        for (Function* f : fs) add(f, Members);
+        for (auto [g, edge] : called) add(g, edge ? State : Facts_);
+        for (Function* f : reads.inlined)
+            if (split || id(f) >= n || scc_of[id(f)] != s)
+                for (const Inst* i : f->calls) add(i->callee, inlining_edge(i) ? State : Facts_);
+        usize with_counts = 0;
+        out.push_back(all_reads.size());
+        for (auto [g, how] : all_reads) {
+            auto c = reads.counts.find(u32(id(g)));
+            bool counts = c != reads.counts.end() && (c->second.sites.any() || c->second.live.any() || c->second.local.any());
+            with_counts += c != reads.counts.end();
+            u64 hash = now_is(g, how, s);
+            if (!hash) return false;
+            out.push_back(g->uid), out.push_back(hash), out.push_back(how | (counts ? Counts : 0));
+            if (counts)
+                for (const CountRange& r : {c->second.sites, c->second.live, c->second.local})
+                    out.push_back(u64(u32(i32(max<i64>(r.lo, INT32_MIN)))) | u64(u32(i32(min<i64>(r.hi, INT32_MAX)))) << 32);
+        }
+        if (with_counts != reads.counts.size()) return false;   // (it read of one that it does not call)
+        KeptWords w{{reinterpret_cast<const char*>(out.data()), out.size() * 8}};
+        if (!same_reads(w, s)) fatal("internal: the inliner decided by counts that are not those of {}", fs[0]->name);
+        Vec<Pair<u64, u64>> deltas;
+        for (auto [k, d] : delta) {
+            if (k >= n) return false;
+            if (d) deltas.push_back({all[k]->uid, u64(i64(d))});
+        }
+        std::ranges::sort(deltas, {}, &Pair<u64, u64>::first);
+        out.push_back(deltas.size());
+        for (auto [g, d] : deltas) out.push_back(g), out.push_back(d);
+        out.push_back(dead.size());
+        for (u32 k : dead) {
+            if (k >= n) return false;
+            out.push_back(all[k]->uid);
+        }
+        out.push_back(changed);
+        return true;
+    };
+    // The second part, for each function of the step. Gives the hash of its code; 0: it cannot be kept.
+    auto write_result = [&](Function* f, Vec<u64>& out) -> u64 {
+        number_blocks(*f);
+        list_uses(*f);
+        if (f->blocks.empty()) return f->facts;
+        StringView body = kept->encode(*f);
+        if (body.empty()) return 0;
+        kept->put_body(f->body, body);
+        const u64 code = kept->code_hash(*f);
+        out.push_back(code), out.push_back(f->body);
+        u64 is[known_words];
+        known(id(f), is, false);
+        for (u64 x : is) out.push_back(x);
+        usize at_lates = out.size();
+        out.push_back(0);
+        if (f->late_size) {
+            Guard lock(late_mu);
+            for (const Inst* i : insts_of(*f))
+                if (i->op == Op::Call && late_calls.contains(i)) out.push_back(u64(i->id)), ++out[at_lates];
+        }
+        Vec<u64> called;
+        for (const Inst* i : f->calls) called.push_back(i->callee->uid);
+        sort_unique(called);
+        out.push_back(called.size());
+        for (u64 g : called) out.push_back(g);
+        return code;
+    };
+    auto add_step = [&](const KeptStep& step, const Vec<u64>& out, const Function* f) {
+        StringView now(reinterpret_cast<const char*>(out.data()), out.size() * 8);
+        if (step.was.empty()) return kept->store.add(step.key, now);
+        // (it may have read less exactly the same counts: what it did has to be the same)
+        auto did = [&](StringView result) {
+            KeptWords w{result};
+            for (u64 left = w.next(); left && w.ok; --left) {
+                w.next(), w.next();
+                if (w.next() & Counts) w.next(), w.next(), w.next();
+            }
+            return w.s;
+        };
+        if (did(now) != did(step.was)) fatal("internal: what is kept of the inlining into {} differs from what it does now", f->name);
+    };
+    // Returns whether it set the states of the functions.
+    auto process = [&](usize s, TaskQueue& helpers, InlineReads* step_reads) {
         const Vec<Function*>& scc = sccs[s];
+        // (what one function of a large cycle reads is of a step of its own)
+        thread_local InlineReads* member_reads = nullptr;
+        auto reads_now = [step_reads, one = is_split(s)] { return one ? member_reads : step_reads; };
+        auto read = [&](usize k) {
+            InlineReads* r = reads_now();
+            return r ? &r->counts[u32(k)] : nullptr;
+        };
         if (!vector_only)
             for (Function* f : scc) compute_float_leaf(f);
         UnorderedMap<const Function*, u32> member_pos;
@@ -2053,38 +2390,39 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         if (scc.size() > 1)
             for (Function* g : scc) member_pos.emplace(g, u32(member_pos.size()));
         if (members)
-            for (Function* g : scc) member_size.push_back(calls_itself(g) ? 0 : size_of[id(g)]);
+            for (Function* g : scc) member_size.push_back(called_itself(g) ? 0 : size_of[id(g)]);
         Vec<DeferredTask*> cleanups(members ? scc.size() : 0, nullptr);
-        Function* flat = members ? flat_entry(scc, member_pos) : nullptr;
+        Function* flat = members ? flat_entry(scc, member_pos, step_reads) : nullptr;
         Vec<u8> member_intrinsic((vector_only || split) && scc.size() > 1 ? scc.size() : 0, 0);
         Vec<u8> member_wrap(members || split ? scc.size() : 0, 0);
         for (usize k = 0; k < member_wrap.size(); ++k) {
             const Function* g = scc[k];
             u32 sz = size_of[id(g)];
-            if (sz == 0 || sz > max(scc_wrapper_limit, scc_always_limit) || calls_itself(g)) continue;
+            if (sz == 0 || sz > max(scc_wrapper_limit, scc_always_limit) || called_itself(g)) continue;
             if (g->always_inline && sz <= scc_always_limit) member_wrap[k] = 1;
-            else if (sz <= scc_wrapper_limit) {
-                usize ncalls = 0;
-                for (const Inst* i : insts_of(*g)) ncalls += i->op == Op::Call;
-                member_wrap[k] = ncalls <= 1;
-            }
+            else if (sz <= scc_wrapper_limit) member_wrap[k] = g->calls.size() <= 1;
         }
         Vec<u8> late(split ? scc.size() : 0, 0);
         for (usize k = 0; k < late.size(); ++k)
             if (u32 sz = size_of[id(scc[k])]; member_wrap[k]) late[k] = 5;
-            else if (!calls_itself(scc[k]) && sz <= single_site_limit)
+            else if (sz <= single_site_limit && !called_itself(scc[k]))
                 late[k] = 1 + (sz <= member_few_limit) + (sz <= inline_limit) + (sz <= cold_inline_cost);
         UnorderedMap<u32, i32>& scc_delta = site_delta[s];
         Vec<u32>& scc_dead = dead_delta[s];
         auto sites = [&](Function* g) {
             usize k = id(g);
             auto it = scc_delta.find(u32(k));
-            return i64(call_sites[k]) + (it == scc_delta.end() ? 0 : it->second);
+            i64 change = it == scc_delta.end() ? 0 : it->second;
+            CountsRead* r = read(k);
+            return CallCount{i64(call_sites[k]) + change, change, r ? &r->sites : nullptr};
         };
         auto live_sites = [&](Function* g) {
             usize k = id(g);
             auto it = dead_sites.find(u32(k));
-            return sites(g) - (it == dead_sites.end() ? 0 : it->second) - std::count(scc_dead.begin(), scc_dead.end(), u32(k));
+            CallCount n = sites(g) - std::count(scc_dead.begin(), scc_dead.end(), u32(k));
+            n.is -= it == dead_sites.end() ? 0 : it->second;
+            if (CountsRead* r = read(k)) n.read = &r->live;
+            return n;
         };
         Vec<u32> member_dead;
         UnorderedSet<const Function*> members_gone;
@@ -2248,6 +2586,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
             for (usize k = 0; k < calls.size(); ++k) {
                 Inst* c = calls[k];
                 Function* g = c->callee;
+                need(g);
                 i8 cold_memo = -1;
                 auto site_cold = [&] { return (cold_memo < 0 ? cold_memo = cold(c) : cold_memo) != 0; };
                 usize gi = id(g);
@@ -2280,7 +2619,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                             && !has_cycle(*g);
                         if (in_scc_clone.contains(c) && !loop_small) return false;
                         if (!gsz) return false;
-                        i64 live = member_live_sites(g);
+                        CallCount live = member_live_sites(g);
                         return gsz <= max(always_inline_cost, size >= caller_cap ? call_cost(c, g) : 0u)
                             || (gsz <= cold_inline_cost && !site_cold())
                             || (!site_cold()
@@ -2304,12 +2643,14 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     Block* call_block = c->block;
                     if (forced && in_scc_clone.contains(c)) wrap_grown += gsz;
                     inl.size_dispatch_as_call = g->dispatch_targets >= 3 && !runs_every_iteration(*f, c->block);
+                    if (InlineReads* r = reads_now()) r->inlined.push_back(g);
                     inl.inline_call(c);
                     if (noreturn_blocks.contains(call_block)) noreturn_blocks.insert(inl.last_head());
                     size += gsz;
                     frame_grown += gframe;
                     --delta[u32(gi)];
                     changed = true;
+                    if (InlineReads* r = split ? reads_now() : nullptr; r && sites(g) == 0) r->no_function = true;
                     if (sites(g) == 0 && members_gone.insert(g).second)
                         for (const Inst* i : insts_of(*g))
                             if (i->op == Op::Call && inlining_edge(i) && i->callee != g
@@ -2464,7 +2805,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                     && !site_cold())
                     ok = true;
                 if (!ok && !vector_only && local_args && gs <= loop_hinted_limit && size <= inline_limit
-                    && local_sites[gi] <= local_copies && !g->tmpl_inst && !g->in_class && !recursive[gi] && !g->is_runtime
+                    && CallCount{local_sites[gi], 0, reads_now() ? &read(gi)->local : nullptr} <= local_copies && !g->tmpl_inst && !g->in_class && !recursive[gi] && !g->is_runtime
                     && !site_cold())
                     ok = true;
                 if (!ok && !vector_only && (g->declared_inline || vector_code(g, true))
@@ -2561,6 +2902,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 usize before = f->blocks.size();
                 Block* call_block = c->block;
                 inl.size_dispatch_as_call = g->dispatch_targets >= 3 && !runs_every_iteration(*f, c->block);
+                if (InlineReads* r = reads_now()) r->inlined.push_back(g);
                 inl.inline_call(c);
                 if (noreturn_blocks.contains(call_block)) noreturn_blocks.insert(inl.last_head());
                 keep_o0 &= !vector;
@@ -2574,6 +2916,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 frame_grown += frame_of[gi];
                 --delta[u32(gi)];
                 changed = true;
+                if (InlineReads* r = split ? reads_now() : nullptr; r && sites(g) == 0) r->no_function = true;
                 if (!vector_only && sites(g) == 0 && !recursive[gi])
                     for (const Inst* i : insts_of(*g))
                         if (i->op == Op::Call && inlining_edge(i) && size_of[id(i->callee)] > single_site_limit)
@@ -2675,14 +3018,48 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
                 }
             }
         };
+        Vec<KeptStep> steps(split && kept ? scc.size() : 0);
+        auto kept_member = [&](usize k, UnorderedMap<u32, i32>& delta, u8& changed) {
+            Function* f = scc[k];
+            KeptStep& step = steps[k];
+            ++kept_counts.not_inlined;
+            Vec<Pair<Function*, bool>> called = calls_of({&f, 1});
+            InlineReads reads;
+            InlineReads* outer = std::exchange(member_reads, &reads);
+            process_member(f, delta, changed);
+            member_reads = outer;
+            f->body = 0;
+            step.writes = unchanged[id(f)] && write_reads(s, {&f, 1}, reads, called, delta, {}, changed, step.out);
+        };
+        if (!steps.empty())
+            for (const Function* f : scc)
+                if (u64 b = before[id(f)]) unchanged[id(f)] = state_of(f, b);
+        auto in_batches = [&](Vec<DeferredTask*>& tasks, auto each) {
+            for (usize begin = 0; begin < scc.size(); begin += 64)
+                tasks.push_back(helpers.defer([&, each, begin] {
+                    for (usize k = begin; k < min(begin + 64, scc.size()); ++k) each(k);
+                }));
+        };
         if ((vector_only || split) && scc.size() > 1) {
             Vec<UnorderedMap<u32, i32>> deltas(scc.size());
             Vec<u8> changed(scc.size(), 0);
+            // (what is kept of a member is taken when all are done: others read what it was until then)
+            Vec<DeferredTask*> finds;
+            if (!steps.empty())
+                in_batches(finds, [&](usize k) {
+                    Vec<u32> dead;
+                    if (u64 hash = unchanged[id(scc[k])]) find_step(s, {&scc[k], 1}, hash, steps[k], deltas[k], dead, changed[k]);
+                    kept_counts.inlined += steps[k].used;
+                });
+            for (DeferredTask* t : finds) helpers.wait(t);
             for (u8 round = 0; round < 6; ++round) {
                 Vec<DeferredTask*> tasks;
                 for (usize k = 0; k < scc.size(); ++k)
-                    if ((late.empty() ? 0 : late[k]) == round)
-                        tasks.push_back(helpers.defer([&, k] { process_member(scc[k], deltas[k], changed[k]); }));
+                    if ((late.empty() ? 0 : late[k]) == round && (steps.empty() || !steps[k].used))
+                        tasks.push_back(helpers.defer([&, k] {
+                            if (steps.empty()) process_member(scc[k], deltas[k], changed[k]);
+                            else kept_member(k, deltas[k], changed[k]);
+                        }));
                 for (DeferredTask* t : tasks) helpers.wait(t);
             }
             for (usize k = 0; k < scc.size(); ++k) {
@@ -2697,23 +3074,68 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
         }
 
         for (DeferredTask* t : cleanups) helpers.wait(t);
-        if (!scc_changed[s]) return;
+        if (!scc_changed[s]) return false;
         if (vector_only && none_of(scc, [&](Function* f) { return intrinsic[id(f)] || forced(f); }))
-            return;
-        if (scc.size() == 1) return finish_function(scc[0]);
+            return false;
+        if (scc.size() == 1) return finish_function(scc[0]), false;
         Vec<DeferredTask*> finish;
+        if (!steps.empty()) {
+            Vec<u64> code(scc.size(), 0);
+            in_batches(finish, [&](usize k) {
+                if (!steps[k].used) return;
+                Function* f = scc[k];
+                code[k] = take_result(f, steps[k].words);
+                if (may_float[id(f)] && size_of[id(f)] <= float_leaf_loop_limit) need(f);
+            });
+            for (usize k = 0; k < scc.size(); ++k)
+                if (!steps[k].used) finish.push_back(helpers.defer([&, k] {
+                    Function* f = scc[k];
+                    KeptStep& step = steps[k];
+                    finish_function(f, false);
+                    code[k] = write_result(f, step.out);
+                    if (step.writes && code[k]) add_step(step, step.out, f);
+                }));
+            for (DeferredTask* t : finish) helpers.wait(t);
+            for (Function* f : scc) compute_float_leaf(f);
+            for (usize k = 0; k < scc.size(); ++k) scc[k]->state = state_of(scc[k], code[k]);
+            return true;
+        }
         for (Function* f : scc) finish.push_back(helpers.defer([&, f] { finish_function(f, false); }));
         for (DeferredTask* t : finish) helpers.wait(t);
         if (!vector_only)
             for (Function* f : scc) compute_float_leaf(f);
-    };
-    auto list_uses = [&m](Function& f) {
-        list_calls_and_global_uses(f, m.globals.size());
+        return false;
     };
     auto process_and_list = [&](usize s, TaskQueue& helpers) {
-        process(s, helpers);
-        if (vector_only) return;
         const Vec<Function*>& scc = sccs[s];
+        InlineReads reads;
+        Vec<Pair<Function*, bool>> called;
+        KeptStep step;
+        Hasher h;
+        bool keeps = kept && !is_split(s);
+        for (usize k = 0; k < scc.size() && keeps; ++k) keeps = before[id(scc[k])] != 0, h.add_u64(before[id(scc[k])]);
+        if (keeps) {
+            find_step(s, scc, h.finish().lo, step, site_delta[s], dead_delta[s], scc_changed[s]);
+            if (step.used) {
+                for (Function* f : scc) f->state = state_of(f, take_result(f, step.words));
+                kept_counts.inlined += scc.size();
+                return;
+            }
+            called = calls_of(scc);
+        }
+        if (!process(s, helpers, keeps ? &reads : nullptr) && kept) {
+            if (!is_split(s)) kept_counts.not_inlined += scc.size();
+            for (Function* f : scc) f->body = 0;
+            thread_local Vec<u64> out;
+            out.clear();
+            keeps = keeps && write_reads(s, scc, reads, called, site_delta[s], dead_delta[s], scc_changed[s], out);
+            for (Function* f : scc) {
+                const u64 code = write_result(f, out);
+                f->state = state_of(f, code), keeps &= code != 0 && !f->blocks.empty() && kept->can_take(*f);
+            }
+            if (keeps) add_step(step, out, scc[0]);
+        }
+        if (vector_only || kept) return;
         if (scc.size() == 1) return list_uses(*scc[0]);
         Vec<DeferredTask*> lists;
         for (Function* f : scc) lists.push_back(helpers.defer([&, f] { list_uses(*f); }));
@@ -2750,6 +3172,27 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     }
     if (!vector_only) lap("inline: waves");
     bool any = any_of(scc_changed, [](u8 c) { return c != 0; });
+    if (kept) {
+        // Code that waits comes to memory if something can still call it. The rest is dropped below.
+        Vec<Vec<Function*>> called(m.funcs.size());
+        for_each_function(m, m.funcs, [&](Function& f, usize k) {
+            if (usize g = id(&f); g < n && waiting[g].body) {
+                KeptWords w = waiting[g].rest;
+                for (u64 left = w.next(); left; --left) w.next();
+                for (u64 left = w.next(); left; --left) called[k].push_back(kept->function(w.next()));
+            } else {
+                for (const Inst* i : f.calls) called[k].push_back(i->callee);
+            }
+        });
+        for (Function* f : all)
+            if (calls.position(f) == ~u32{0}) need(f);
+        mark_reachable(m, called, &calls.positions());
+        for_each_function(m, m.funcs, [&](Function& f) {
+            if (f.reachable || !any) need(&f);
+            else if (usize g = id(&f); g < n && waiting[g].body) leave_body(f), f.calls.clear(), f.late_size = 0;
+        });
+        lap("inline: kept code");
+    }
     if (vector_only && !any) return false;
     Vec<Vec<Inst*>> guard_calls(vector_only ? 0 : m.funcs.size());
     Vec<Vec<Function*>> callees(m.funcs.size());
@@ -2915,7 +3358,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan) {
     }
     if (!vector_only) lap("inline: guards, late calls");
     if (!any) return false;
-    drop_uncalled_functions(m, callees, &calls.positions());
+    drop_uncalled_functions(m, callees, &calls.positions(), !kept);
     m.global_uses_ready = !vector_only;
     return !vector_only || vector_inlined;
 }
@@ -2967,12 +3410,13 @@ static void mark_reachable(Module& m, const Vec<Vec<Function*>>& callees, const 
     }
 }
 
-void drop_uncalled_functions(Module& m, const Vec<Vec<Function*>>& callees, const FuncPositions* known_pos) {
+void drop_uncalled_functions(Module& m, const Vec<Vec<Function*>>& callees, const FuncPositions* known_pos, bool reuse) {
     mark_reachable(m, callees, known_pos);
     Vec<Function*> dropped;
     for (Function* f : m.funcs)
         if (!f->reachable) dropped.push_back(f);
-    for_each_function(m, dropped, [](Function& f) { release_body(f); });
+    if (reuse) for_each_function(m, dropped, [](Function& f) { release_body(f); });
+    else for (Function* f : dropped) leave_body(*f);
     erase_if(m.funcs, [](Function* f) { return !f->reachable; });
 }
 

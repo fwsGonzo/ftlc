@@ -25,6 +25,8 @@ static i32 find_pooled(const Module& m, const u8* bytes, u32 size) {
     return -1;
 }
 
+i32 pooled_constant(const Module& m, const u8* bytes, u32 size) { return find_pooled(m, bytes, size); }
+
 i32 pool_constant(const Module& m, Function& f, const u8* bytes, u32 size) {
     if (i32 g = find_pooled(m, bytes, size); g >= 0) return g;
     for (usize k = 0; k < f.local_consts.size(); ++k)
