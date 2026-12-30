@@ -55,6 +55,10 @@ void Parser::mark_checkpoint(Checkpoint& c) const {
             h.add_u64(v);
         h.field(r.msg ? StringView(lx_.attr_texts[r.msg - 1]) : StringView());
     }
+    for (const LexResult::HostAttr& r : lx_.host_attrs) {
+        if (r.at >= c.at) break;
+        for (u32 v : {r.at, r.names[0], r.names[1], r.names[2]}) h.add_u64(v);
+    }
     // These have no order.
     u64 sum = 0;
     for (const auto& [key, text] : lx_.asm_regs)
@@ -69,7 +73,7 @@ void Parser::mark_checkpoint(Checkpoint& c) const {
 }
 
 static bool uses_plugins(const LexResult& lx) {
-    return !lx.plugins_used.empty() || !lx.plugin_attrs.empty() || !lx.collect_uses.empty() || !lx.host_attrs.empty();
+    return !lx.plugins_used.empty() || !lx.plugin_attrs.empty() || !lx.collect_uses.empty();
 }
 
 void Parser::leave_checkpoint() {
@@ -158,6 +162,14 @@ void Parser::take_attributes(const LexResult& lx, usize from, usize at) {
     for (const LexResult::AttrRec& r : lx_.attrs)
         if (r.at >= prog_end_) attrs.push_back(r);
     lx_.attrs.swap(attrs);
+    Vec<LexResult::HostAttr> hosts;
+    for (const LexResult::HostAttr& r : lx_.host_attrs)
+        if (r.at < at) hosts.push_back(r);
+    for (LexResult::HostAttr r : lx.host_attrs)
+        if (r.at >= from) r.at = u32(r.at - from + at), hosts.push_back(r);
+    for (const LexResult::HostAttr& r : lx_.host_attrs)
+        if (r.at >= prog_end_) hosts.push_back(r);
+    lx_.host_attrs.swap(hosts);
 }
 
 // Entries that this link has and the kept one did not, and the other way around. The parser may have dropped some.

@@ -149,6 +149,29 @@ for o in -O0 -O2 -O3; do
     ) &
 done
 wait
+# A link that goes on from the last one's parsed files knows the functions the host calls, also those of the changed file.
+mkdir -m 700 relink; mkdir relink/run
+cat > relink/a.cpp <<'C'
+extern "C" __attribute__((used)) int host_a(int x) { return x + 1; }
+int c(int);
+int main() { return c(0); }
+C
+echo 'extern "C" __attribute__((used)) int host_b(int x) { return x + 2; }' > relink/b.cpp
+echo 'int c(int x) { return x; }' > relink/c.cpp
+(
+    cd relink || exit 2
+    unset FTLC_NOCACHE; export XDG_RUNTIME_DIR=$PWD/run FTLC_RELINK=test; chmod 700 run
+    each() { for f; do "$cc" -w --host-callable -c $f.cpp || exit 1; done; }
+    link() { "$cc" -w --host-callable a.o b.o c.o -o out > log 2>&1; }
+    each a b c; link
+    for k in 1 2; do
+        echo "extern \"C\" __attribute__((used)) int host_b$k(int x) { return x * $k; }" >> b.cpp; each b; link
+    done
+    grep -c 'went on' log; cp out resumed; rm -f run/ftlc/*.sock; link
+    cmp out resumed && readelf -sW resumed | grep -o 'host_[ab][0-9]*$' | sort -u | tr '\n' ' '
+    rm -f run/ftlc/*.sock
+) > relink.log 2>&1
+check "relink" "$(cat relink.log)" $'1\nhost_a host_b host_b1 host_b2 '
 for o in -O0 -O2 -O3; do
     check "$o vector" "$(cat vector$o.log)" "$(cat want)"
     check "$o alloc" "$(cat alloc$o.log)" "780 0"
