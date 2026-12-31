@@ -3287,7 +3287,9 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
         }
         opt.link.exceptions = opt.link.rtti = true;   // (only macros: each file's own predefs undefine them)
         code_flags(opt);
-        opt.input = (u0.shown.empty() ? u0.path : u0.shown).c_str();
+        static String first_name;   // (a relink moves the units)
+        first_name = u0.shown.empty() ? u0.path : u0.shown;
+        opt.input = first_name.c_str();
         plan.keep_names = Relink::keeps();
         every_header = !pull_units(*units, plan, main_lines);
         bool may = any_of(plan.units, [](const auto& u) { return u.intrinsics; });

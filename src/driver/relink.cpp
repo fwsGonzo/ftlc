@@ -98,6 +98,7 @@ i64 proc_number(const char* file, const char* key) {
 }
 i64 memory_available() { return proc_number("/proc/meminfo", "MemAvailable:") * 1024; }
 i64 memory_total() { return proc_number("/proc/meminfo", "MemTotal:") * 1024; }
+i64 memory_left_free() { return memory_total() / 8; }   // the copies go when less is available
 i64 memory_used() { return proc_number("/proc/self/status", "VmRSS:") * 1024; }
 void set_oom_score(int n) {
     if (std::FILE* f = std::fopen("/proc/self/oom_score_adj", "w")) std::fprintf(f, "%d", n), std::fclose(f);
@@ -201,7 +202,7 @@ void serve() {
         _exit(0);
     };
     // It looks around often: others may need the memory soon.
-    i64 enough = memory_total() / 8;
+    i64 enough = memory_left_free();
     if (prepare) *prepared = 1;
     // The process that becomes the near copy. A link that comes before it stands takes its memory and time.
     int preparing = -1;
@@ -508,7 +509,7 @@ const char* take_changes() {
 
 // In a process that becomes a near copy: it stands before the files that changed last.
 bool stay_near(bool plugins) {
-    if (plugins || Ftl::diag_errors() || Ftl::diag_warnings() || memory_available() < memory_used() + memory_total() / 10) _exit(0);
+    if (plugins || Ftl::diag_errors() || Ftl::diag_warnings() || memory_available() < memory_used() + memory_left_free()) _exit(0);
     near = true, split = prepare;
     serve();
     prepare = 0;
@@ -526,8 +527,8 @@ bool leave(bool plugins) {
     if (plugins) return say("the program uses plugins: its files are not kept"), false;
     if (Ftl::diag_errors() || (took < 0.4 && !quick)) return false;
     write_files(now);
-    i64 used = memory_used(), total = memory_total();
-    auto room = [&] { return memory_available() > 2 * used + total / 10; };
+    i64 used = memory_used(), free = 0;   // beyond what the copies and a link need
+    auto room = [&] { return (free = memory_available() - 2 * used - memory_left_free()) > 0; };
     if (!room()) {
         glob_t others = {};
         if (glob((directory() + "/*.sock").c_str(), 0, nullptr, &others) == 0)
@@ -536,10 +537,10 @@ bool leave(bool plugins) {
         if (!room()) return say("not enough free memory to keep the parsed files"), false;
     }
     // All links that go on from the copy keep results of the passes here, and so does this one. (Linux makes the pages when
-    // they are written.)
+    // they are written.) They get no memory whose use would make the copies go.
     if (void* shared = mmap(nullptr, Ftl::IR::KeptStore::bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         shared != MAP_FAILED)
-        Ftl::IR::kept_store = new Ftl::IR::KeptStore(shared, usize(total) / 8);
+        Ftl::IR::kept_store = new Ftl::IR::KeptStore(shared, usize(min(free, memory_total() / 8)));
     std::fflush(nullptr);
     if (fork() != 0) return false;
     serve();

@@ -141,6 +141,11 @@ void Parser::take_changed(ChangedUnits& c, usize unit) {
         toks_[at + k] = t;
     }
     std::fill(toks_.begin() + at + n, toks_.begin() + prog_end_, Token(lx.tokens.back()));
+    // A near copy stands after some of these, and the next link asks which words come after that.
+    auto first_word = [&](usize& was, usize is) {
+        if (was >= at) was = is == ~usize{0} ? is : at + is;
+    };
+    first_word(exc_at_, now.exc_at_), first_word(coro_at_, now.coro_at_);
 
     take_attributes(lx, 0, at);
     for (const auto& [key, v] : lx.asm_regs) lx_.asm_regs[key] = v;   // (the lines of the changed units are new)

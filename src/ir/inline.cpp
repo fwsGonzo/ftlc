@@ -2533,7 +2533,9 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan, Kept* kept) {
                 for (Inst* i : calls)
                     if (Function* g = i->callee; size_of[id(g)] > single_site_limit
                         && size_of[id(g)] <= single_site_loop_limit && sites(g) == 1 && !g->is_runtime
-                        && !(scc.size() > 1 && member_pos.contains(g)) && !has_cycle(*g)) {
+                        && !(scc.size() > 1 && member_pos.contains(g))) {
+                        need(g);   // (inlining into it can have brought a loop)
+                        if (has_cycle(*g)) continue;
                         depth_known = true;
                         break;
                     }

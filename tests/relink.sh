@@ -76,6 +76,56 @@ if [ "${relink_one:-}" ] && [[ $1 = cases* ]]; then
     fi
     exit 0
 fi
+# What one link has to find out again: each "again-" case is a program whose last link differed from one from the start.
+if [ "${relink_one:-}" ] && [[ $1 = again-* ]]; then
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    mkdir -m 700 "$tmp/run" "$tmp/p" && cd "$tmp/p" || exit 2
+    export XDG_RUNTIME_DIR=$tmp/run FTLC_RELINK=test
+    n=$1${v:-}; flags=
+    build() { for f; do "$cc" -w -O2 -std=c++23 -c $f.cpp || { echo "FAIL $n: $f.cpp"; exit 1; }; done; }
+    link() { "$cc" -w $flags main.o x?.o a.o b.o c.o -o out > "$1" 2>&1; local rc=$?; near_copy "$1" $rc; [ $rc = 0 ] || echo "FAIL $n: $1: $(head -2 "$1")"; }
+    for k in 1 2 3 4 5 6 7 8; do echo "int filler_$k(int x) { return x + $k; }" > x$k.cpp; done
+    echo 'int a(int, int); int b(int); int c(int); int main(int n, char**) { return a(n, n + 1) + b(n) + c(n) & 63; }' > main.cpp
+    echo 'int b(int x) { return x; }' > b.cpp; echo 'int c(int x) { return x; }' > c.cpp
+    how='went on'
+    case $1 in
+    again-name)   # the first file's name, which debug information has
+        flags=-g
+        first='int a(int x, int) { return x + 1; }'; then='int a(int x, int) { return x + 2; }';;
+    again-exceptions|again-coroutines)   # the near copy stands after b.cpp and c.cpp: the words that go are in a.cpp
+        how='begin or stop using'
+        R='struct R { int v; R(int); ~R(); }; int seen(R&);'
+        echo "$R int b(int x) { R r(x); R* p = new R(x); int k = seen(r) + seen(*p); delete p; return k; }" > b.cpp
+        echo "$R int sum; [[gnu::noinline]] void note(int x) { sum += x; } R::R(int x) : v(x) { note(x); } R::~R() { note(-v); } [[gnu::noinline]] int seen(R& r) { note(r.v); return r.v; } int c(int x) { R r(x); return seen(r); }" > c.cpp
+        then='int a(int x, int) { return x; }'
+        first='int a(int x, int) { try { if (x > 3) throw x; } catch (int y) { return y; } return x; }'
+        if [ $1 = again-coroutines ]; then
+            then=$'#include <coroutine>\n'$then
+            first=$'#include <coroutine>\nstruct T { struct promise_type { T get_return_object() { return {}; } std::suspend_never initial_suspend() { return {}; } std::suspend_never final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {} }; }; int ran; T go(int x) { ran = x; co_return; } int a(int x, int) { go(x); return ran; }'
+        fi;;
+    again-inline)   # big() gets its loop from loop(), so a() is not one that looks at how deep its calls of mid() are
+        echo 'volatile int v[64]; int loop(int x) { int s = 0; for (int i = 0; i < x; ++i) s += v[i & 63]; return s; } int more(int x) { return loop(x + 1); } int (*volatile keep)(int) = more;' > x2.cpp
+        { echo 'extern volatile int v[64]; int loop(int); int big(int x) { int s = loop(x);'; for k in $(seq 0 49); do echo "v[$k] = s + $((k * 7 + 3)); s ^= v[$((k * 5 % 64))];"; done; echo 'return s; }'; } > x1.cpp
+        { echo 'extern volatile int v[64]; int mid(int a, int b, int c) { int s = c; if (a > 3) {'; for k in $(seq 0 8); do echo "v[$k] = s + $((k * 3 + 1)); s ^= v[$((k + 20))];"; done
+          echo '} if (b > 7) {'; for k in $(seq 0 8); do echo "v[$((k + 9))] = s - $((k * 5 + 1)); s += v[$((k + 30))];"; done; echo '} return s; }'; } > x3.cpp
+        mid='int mid(int, int, int); extern volatile int v[64];'
+        echo "$mid int b(int x) { return mid(x, v[1], v[2]) + mid(v[3], x, 3) + mid(v[4], v[5], v[6]); }" > b.cpp
+        echo "$mid int c(int x) { return mid(v[7], x, v[2]) + mid(v[8], v[9], x); }" > c.cpp
+        first="$mid int big(int); int a(int x, int y) { int r = big(x) + 1; for (int i = 0; i < x; ++i) r += mid(x, y, i); return r; }"; then=${first/+ 1;/+ 2;};;
+    *) echo "FAIL $n: no such case"; exit 1;;
+    esac
+    echo "$first" > a.cpp; build main x1 x2 x3 x4 x5 x6 x7 x8 a b c; link log
+    for f in a b c; do echo "int seen_$f;" >> $f.cpp; done; build a b c; link log   # (they come last from now on)
+    if [ $1 != again-name ]; then   # (that one shows in a link from the first copy)
+        echo "int near;" >> a.cpp; build a; link log
+        grep -q 'a near copy is made' log || echo "FAIL $n: no near copy: $(grep relink: log | head -1)"
+    fi
+    echo "$then" > a.cpp; build a; link log; cp out resumed
+    grep -q "$how" log || echo "FAIL $n: not '$how': $(grep relink: log | head -1)"
+    rm -rf "$tmp/run/ftlc/"*.sock; link log2
+    if grep -q 'went on' log2; then echo "FAIL $n: not a link from the start"; elif cmp -s out resumed; then echo "ok $n"; else echo "FAIL $n: other bytes"; fi
+    exit 0
+fi
 if [ "${relink_one:-}" ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     cp -r "$1" "$tmp/p" && mkdir -m 700 "$tmp/run" && cd "$tmp/p" || exit 2
@@ -116,7 +166,7 @@ if [ "${relink_one:-}" ]; then
     done
     exit 0
 fi
-[ $# -gt 0 ] || { set -- cases cases+cache cases+nearb cases+nearc cases+cache+nearc "$here"/multi/*/; set -- "$@" "${@/%/+verify}"; }
+[ $# -gt 0 ] || { set -- again-name again-exceptions again-coroutines again-inline cases cases+cache cases+nearb cases+nearc cases+cache+nearc "$here"/multi/*/; set -- "$@" "${@/%/+verify}"; }
 log=$(mktemp); trap 'rm -f "$log"' EXIT
 relink_one=1 xargs -d '\n' -P "$((($(nproc) + 3) / 4))" -n 1 "$0" "$cc" < <(printf '%s\n' "$@") > "$log" 2>&1
 grep -v '^ok' "$log"
