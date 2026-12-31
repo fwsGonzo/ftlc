@@ -181,7 +181,6 @@ void serve() {
     set_oom_score(1000);
     prctl(PR_SET_DUMPABLE, 0);   // (a crash would hold the client up until gigabytes are written)
     if (chdir("/") != 0) _exit(0);
-    Ftl::forget_threads();
     String path = base + (near ? ".near.sock" : ".sock"), fresh = base + "." + std::to_string(getpid());
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
@@ -234,6 +233,7 @@ void serve() {
             pid_t pid = q.stand > split ? fork() : -1;
             if (pid > 0) preparing = int(syscall(SYS_pidfd_open, pid, 0));
             if (pid == 0) {
+                Ftl::forget_threads();
                 close(fd), close(c);
                 signal(SIGCHLD, SIG_DFL);
                 if (chdir(cwd.c_str()) != 0) _exit(0);
@@ -250,6 +250,7 @@ void serve() {
             signal(SIGCHLD, SIG_DFL);
             pid_t pid = fork();
             if (pid == 0) {
+                Ftl::forget_threads();
                 signal(SIGPIPE, SIG_DFL);
                 prctl(PR_SET_DUMPABLE, 1);   // (or the score is not ours to write)
                 set_oom_score(usual_oom_score);
