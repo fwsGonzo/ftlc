@@ -264,6 +264,23 @@ bool reg_ret_pieces(Type* t, SmallVec<Function::RetPiece, 2>& out, u32 limit) {
     return true;
 }
 
+// The floating-point registers that a result of type t can take in the C ABI of RISC-V: fa0, and fa1 with a second member.
+// By the type and not by ret_pieces, which can have several members in one register.
+u32 result_floats(const Type* t) {
+    if (t->is_float()) return 1;
+    if (!t->is_aggregate() || t->size > 16) return 0;
+    u64 n = 0;
+    if (t->kind == TypeKind::Array) {
+        n = t->count > 0 ? u64(t->count) * result_floats(t->base) : 0;
+    } else if (t->sd) {
+        for (const BaseSpec& b : t->sd->bases)
+            if (b.ty) n += result_floats(b.ty);
+        for (const Field& m : t->sd->fields)
+            if (m.ty) n += result_floats(m.ty);
+    }
+    return u32(std::min<u64>(n, 2));
+}
+
 struct LoweredRefs {
     Vec<u32> nodes;
     Vec<i32> strings;
@@ -761,6 +778,9 @@ class Lowerer {
         irf->no_popcnt = (f->attrs & FnAttr::NoPopcnt) != 0;
         if (!prog_.fn_align.empty())
             if (auto it = prog_.fn_align.find(f); it != prog_.fn_align.end()) irf->align = it->second;
+        if (!prog_.dyncalls.empty())
+            if (auto it = prog_.dyncalls.find(f); it != prog_.dyncalls.end())
+                irf->dyncall = i16(it->second), irf->dyncall_floats = u8(result_floats(f->ty->base));
         if (!prog_.fn_isa.empty())
             if (auto it = prog_.fn_isa.find(f); it != prog_.fn_isa.end()) irf->target_isa = it->second;
         if (!prog_.fn_low_isa.empty())

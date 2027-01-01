@@ -20,6 +20,17 @@ Experimental: a cross compiler, and a compiler that runs on RISC-V Linux itself.
     The host must reset `sp` for a call, and restore all registers after a call that interrupts another one, as
     `Machine::vmcall()` and `Machine::preempt()` do (not `preempt<Throw, false>()` on its own). Calls in the program, and
     calls through the function's address by either side, are ordinary ones. `__has_attribute(root)` is 1 with this option.
+  - `__attribute__((dyncall(N)))` or `[[ftlc::dyncall(N)]]` on the declaration of an `extern "C"` function without a body:
+    the host's function with index `N`, from 0 to 4095. A call of it is one instruction in the caller, libriscv's counted
+    dyncall, with the arguments and the result in the registers of the C ABI, and is not a call to the register allocator.
+    The host's function may change `a0`, `a1` and the registers of its arguments and of its result, and has to keep the
+    others, also when it calls back in, as `Machine::preempt()` does. So it may change `fa0` only if the declaration has a
+    floating-point argument or result, and `fa1` only if it has two of either: a declaration with integers alone keeps all
+    floating-point registers, and its instruction says so (`riscv::Dyncall::floats()` is false). It sees only the
+    arguments that the declaration has: eight integers and eight floating-point values at most, no variable arguments. The
+    function's address is one of a stub that makes the same host call. Let `CPU::on_unimplemented_instruction` take what `riscv::Dyncall::valid()` accepts. In a
+    libriscv whose translators do not write `sp` back before a dyncall, a host function that calls back in overwrites the
+    caller's frame. `__has_attribute(dyncall)` is 1 with this option.
 
   The other library types keep FTLC's layouts. `std::string` is libc++'s with the alternate string layout, and
   `std::string_view` is a pointer and a length: build libriscv with `-DRISCV_GUEST_STRING=libc++-fltc`. The rest, such as

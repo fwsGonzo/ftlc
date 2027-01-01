@@ -242,7 +242,7 @@ u64 Kept::facts_of(const Function& f, u64 uid) const {
               | u64(f.no_popcnt) << 13 | u64(f.root_of != nullptr) << 14 | u64(f.reg_ret) << 15 | u64(f.ret_bool) << 16
               | u64(f.blocks.empty()) << 17 | u64(!f.section.empty()) << 18 | u64(&f == m_.main) << 19
               | u64(u8(f.allocator)) << 24 | u64(u8(f.dispatch_arg)) << 32 | u64(f.ret_align) << 40 | u64(u8(f.ret_ty)) << 48);
-    h.add_u64(u64(f.fixed_params) << 32 | f.align).add_u64(u64(u32(f.address_arg)));
+    h.add_u64(u64(f.fixed_params) << 32 | f.align).add_u64(u64(u32(f.address_arg)) | u64(u16(f.dyncall)) << 32 | u64(f.dyncall_floats) << 48);
     list(f.params), list(f.restrict_params), list(f.deref_params), list(f.no_capture);
     h.add_u64(f.ret_pieces.size() << 32 | f.arg_pieces.size());
     for (const auto& r : f.ret_pieces) h.add_u64(u64(r.offset) | u64(u8(r.mem)) << 8 | u64(r.sign) << 16);

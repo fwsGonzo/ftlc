@@ -488,6 +488,11 @@ static void host_name_attr(const LexResult& lx, usize i, StringView a, u32* host
     a = attr_plain_name(a);
     if (a == "used" || a == "root") host[2] = interner().intern("") + 1;
     if (a == "root") host[3] = 1;
+    if (a != "dyncall") return;
+    if (i + 3 >= t.size() || t[i + 1].kind != Tok::LParen || t[i + 2].kind != Tok::IntLit || t[i + 3].kind != Tok::RParen
+        || t[i + 2].ival < 0 || t[i + 2].ival > 4095)
+        fatal(t[i].loc(), "the attribute 'dyncall' takes the index of the host's function, from 0 to 4095");
+    host[4] = u32(t[i + 2].ival) + 1;
 }
 static u16 fn_attr_bit(StringView n) {
     n = attr_plain_name(n);
@@ -682,7 +687,7 @@ static bool attribute_applies(StringView ns, StringView a, bool cxx) {
     ns = attr_plain_name(ns);
     if (ns.empty()) return std::ranges::contains(either, a) || (cxx ? std::ranges::contains(cxx_only, a) : a == "_Noreturn");
     if (ns == "gnu") return a == "assume" || (a != "nodiscard" && a != "maybe_unused" && !std::ranges::contains(cxx_only, a));
-    if (ns == "ftlc") return a == "root";
+    if (ns == "ftlc") return a == "root" || a == "dyncall";
     if (ns == "msvc") return a == "noinline" || (a == "no_unique_address" && target_os_windows);
     return (ns == "clang" || ns == "_Clang") && std::ranges::contains(clang, a);
 }
@@ -1125,7 +1130,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             i64 mode_bytes = 0;
             u32 init_fn[2] = {};
             u32 alias_of = 0, section = 0;
-            u32 host[4] = {};
+            u32 host[5] = {};
             u32 init_prio = 0;
             int d = 0;
             do {
@@ -1294,11 +1299,12 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
             }
             if (!class_head
                 && (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || rec.format || rec.nonnull
-                    || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2])) {
+                    || init_fn[0] || init_fn[1] || host[0] || host[1] || host[2] || host[4])) {
                 rec.at = u32(w);
                 lx.attrs.push_back(rec);
                 lx.sections |= rec.section != 0;
-                if (host[0] || host[1] || host[2]) lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2], host[3]}});
+                if (host[0] || host[1] || host[2] || host[4])
+                    lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2], host[3], host[4]}});
             }
             continue;
         }
@@ -1450,7 +1456,7 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 Vec<Token> align_arg;
                 String msg;
                 u32 alias_of = 0, section = 0;
-                u32 host[4] = {};
+                u32 host[5] = {};
                 u32 hint = 0;
                 for (usize k = i + 2, d = 0; k < j; d += nesting(t[k++].kind)) {
                     if (d) continue;
@@ -1566,11 +1572,12 @@ static void strip_attributes(LexResult& lx, usize from, bool cxx) {
                 i = j + 2;
                 if (aligned) place_aligned(t[i - 1], align_arg, false, i, rec.align);
                 if (rec.fn || rec.isa || rec.align || rec.init_prio || rec.alias || rec.section || init_fn[0] || init_fn[1]
-                    || host[0] || host[1] || host[2]) {
+                    || host[0] || host[1] || host[2] || host[4]) {
                     rec.at = u32(w);
                     lx.attrs.push_back(rec);
                     lx.sections |= rec.section != 0;
-                    if (host[0] || host[1] || host[2]) lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2], host[3]}});
+                    if (host[0] || host[1] || host[2] || host[4])
+                        lx.host_attrs.push_back({rec.at, {host[0], host[1], host[2], host[3], host[4]}});
                 }
                 if (ls && i < t.size()) t[i].line_start = true;
                 if (!kept.empty()) i += flush_kept(i, false);

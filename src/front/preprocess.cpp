@@ -2371,7 +2371,7 @@ struct Preprocessor {
                 attr_plain_name(colons == String::npos ? StringView(arg) : StringView(arg).substr(colons + 2));
             if (colons != String::npos) {
                 StringView ns = attr_plain_name(StringView(arg).substr(0, colons));
-                if (ns == "ftlc") return host_callable && a == "root";
+                if (ns == "ftlc") return host_callable && (a == "root" || a == "dyncall");
                 return (ns == "gnu" || ns == "clang") && known_gnu_attribute(a);
             }
             static const char* const c23_attrs[] = {"nodiscard", "maybe_unused", "deprecated", "fallthrough", "noreturn",
@@ -2447,7 +2447,7 @@ struct Preprocessor {
             r = lex_options.cxx ? std::ranges::contains(cxx_features, StringView(arg))
                                 : std::ranges::contains(c_features, StringView(arg));
         } else if (q == "__has_attribute") {
-            r = known_gnu_attribute(attr_plain_name(arg)) || (host_callable && attr_plain_name(arg) == "root");
+            r = known_gnu_attribute(attr_plain_name(arg)) || (host_callable && (attr_plain_name(arg) == "root" || attr_plain_name(arg) == "dyncall"));
         }
         return r;
     }

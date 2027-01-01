@@ -864,7 +864,7 @@ static u64 facts_key(const Function& f) {
               | u64(f.loops) << 25 | u64(f.constant_p) << 26 | u64(f.reg_ret) << 27 | u64(f.has_call_hi) << 28
               | u64(f.ret_bool) << 29 | u64(u8(f.allocator)) << 30 | u64(f.align) << 40);
     h.add_u64(u64(f.dispatch_arg) << 32 | f.dispatch_targets).add_u64(u64(f.byval_plan));
-    h.add_u64(u64(f.no_popcnt) | u64(f.root_of != nullptr) << 1);
+    h.add_u64(u64(f.no_popcnt) | u64(f.root_of != nullptr) << 1 | u64(u16(f.dyncall)) << 2 | u64(f.dyncall_floats) << 18);
     if (f.raises_isa) h.add_u64(f.target_isa | 1ull << 63);
     h.add_u64(f.ret_pieces.size() << 32 | f.arg_pieces.size());
     for (const auto& r : f.ret_pieces) h.add_u64(u64(r.offset) | u64(u8(r.mem)) << 8 | u64(r.sign) << 16);

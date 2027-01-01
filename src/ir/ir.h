@@ -466,6 +466,8 @@ struct Function {
     void* memo = nullptr;
     i64 text_pos = -1, table_pos = -1;
     i32 address_arg = -1;   // of an undefined function: calls go to the address in this word of its stack arguments
+    i16 dyncall = -1;   // a call is the instruction that calls the host's function of this index
+    u8 dyncall_floats = 0;   // and that function writes so many floating-point registers for its result
     Function* alias_of = nullptr;
     u32 alias_off = 0;
     u32 end_line = 0;
@@ -610,6 +612,7 @@ struct Function {
 #ifndef FTL_CHECKED
 static_assert(sizeof(void*) != 8 || sizeof(Function) == 560 + 2 * sizeof(String), "Function: 608 bytes (ftlc)");
 #endif
+[[nodiscard]] inline bool is_dyncall(const Inst* i) { return i->op == Op::Call && i->callee && i->callee->dyncall >= 0; }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Inst*) { return usize(f.next_id); }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Block*) { return f.blocks.size(); }
 template <class N, class T> struct ById : Vec<T> {

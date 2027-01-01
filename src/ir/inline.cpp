@@ -1993,7 +1993,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan, Kept* kept) {
         if (leaf_flags && !vector_only) compute_float_leaf(f);
         if (size_of[k] <= cold_inline_cost) {
             leaf[k] = 1;
-            for (const Inst* i : insts_of(*f)) leaf[k] &= i->op != Op::Call;
+            for (const Inst* i : insts_of(*f)) leaf[k] &= i->op != Op::Call || is_dyncall(i);
         }
         return changed;
     };

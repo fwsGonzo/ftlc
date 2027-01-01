@@ -78,7 +78,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
         }
     }
     static bool calls(const Inst* i) {
-        return i->op == Op::Call || i->op == Op::Syscall || (i->op == Op::MemCopy && i->imm >= 128);
+        return (i->op == Op::Call && !is_dyncall(i)) || i->op == Op::Syscall || (i->op == Op::MemCopy && i->imm >= 128);
     }
     static bool fixed_reg_op(Op op) { return op == Op::Call || op == Op::Syscall || op == Op::MemCopy; }
     void operand_hints(Inst* i) {
@@ -210,7 +210,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
     Vec<const Inst*> save_vals_;
 
     bool tail_call(const Inst* c) const {
-        if (c->op != Op::Call || !may_tail_ || !c->block) return false;
+        if (c->op != Op::Call || !may_tail_ || !c->block || is_dyncall(c)) return false;
         const Vec<Inst*>& v = c->block->insts;
         usize k = v.size();
         while (k > 0 && v[k - 1]->dead) --k;
@@ -246,7 +246,7 @@ class LoadStoreGen : public FuncAlloc<Target> {
         for (Block* b : f_.blocks) {
             need[b->id] = any_of(b->insts, [&](const Inst* i) {
                 if (i->dead) return false;
-                if (i->op == Op::Call) return !tail_call(i);
+                if (i->op == Op::Call && !is_dyncall(i)) return !tail_call(i);
                 if (i->op == Op::Phi) return false;
                 return (skip_[i->id] == Fold::None && (i->op == Op::Alloca || reads_frame(i)));
             });

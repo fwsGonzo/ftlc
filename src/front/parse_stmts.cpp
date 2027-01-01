@@ -1414,6 +1414,27 @@ void Parser::find_host_symbols() {
         return at == StringView::npos ? f->name : interner().intern(n.substr(at + 2));
     };
     for (Func* f : prog_.funcs)
+        if (auto it = prog_.host_names.find(f); it != prog_.host_names.end() && it->second[4]) {
+            Func* to = f;
+            while (to->link) to = to->link;
+            const u32 index = it->second[4] - 1;
+            if (auto [d, fresh] = prog_.dyncalls.try_emplace(to, index); !fresh) {
+                if (d->second != index)
+                    fatal(f->loc, "'{}' has the attribute 'dyncall' with {} and with {}", interner().name(f->name), d->second, index);
+                continue;
+            }
+            if (to->body && !asm_funcs_.contains(asm_name(to)))
+                fatal(f->loc, "'{}' has the attribute 'dyncall', but also a body", interner().name(f->name));
+            if (to->ty->variadic) fatal(f->loc, "'{}' has the attribute 'dyncall', but variable arguments", interner().name(f->name));
+            if (to->body) continue;
+            // What its address points at: the instruction, in the form without counts, and ret.
+            String code;
+            for (u32 w : {index << 20 | 0x5B, 0x00008067u})
+                for (int k = 0; k < 32; k += 8) code += char(w >> k);
+            lx_.strings.push_back(std::move(code));
+            to->body = asm_defined_body(to, lx_.strings.size() - 1);
+        }
+    for (Func* f : prog_.funcs)
         if (auto it = prog_.host_names.find(f); it != prog_.host_names.end() && it->second[2]) {
             Func* to = f;
             while (to->link) to = to->link;

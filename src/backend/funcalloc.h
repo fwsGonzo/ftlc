@@ -219,7 +219,7 @@ class FuncAlloc {
                 if (defines_value(i) && !uses_[i->id].empty()) {
                     i32 at = i->op == Op::Arg ? 0
                         : i->op == Op::Phi    ? from
-                        : t().calls(i)        ? pos_[i->id] + 1
+                        : t().calls(i) || is_dyncall(i) ? pos_[i->id] + 1
                                               : pos_[i->id];
                     iv.set_from(at);
                     iv.weight += i->op == Op::Const || i->op == Op::FConst ? w * 0.25f : w;

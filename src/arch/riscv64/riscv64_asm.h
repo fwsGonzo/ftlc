@@ -96,6 +96,8 @@ inline u32 pause_hint() { return 0x0100000F; }
 inline u32 ecall() { return 0x73; }
 inline u32 ebreak() { return 0x00100073; }
 inline u32 stop() { return 0x7FF00073; }   // libriscv's: ends the host's call
+// libriscv's counted dyncall (its dyncall.hpp): `in` integer arguments, `out` integer results, and whether there are others.
+inline u32 dyncall(u32 index, u32 in, u32 out, bool fp) { return index << 20 | (fp ? 7u : 6u) << 17 | out << 15 | 15 << 11 | in << 7 | 0x5B; }
 inline u32 nop() { return addi(ZR, ZR, 0); }
 constexpr u32 csr_fflags = 1, csr_frm = 2;
 inline u32 csrr(u32 rd, u32 csr) { return csr << 20 | 2 << 12 | rd << 7 | 0x73; }

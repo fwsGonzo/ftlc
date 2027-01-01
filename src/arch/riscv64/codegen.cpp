@@ -174,7 +174,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         for (Ty t : f_.params) next_arg(is_fp(t), n);
         stack_params_ = n[2] > 0;
         for (Inst* i : insts_of(f_))
-            if (!i->dead && i->op == Op::Call && !tail_call(i)) has_call_ = true;
+            if (!i->dead && i->op == Op::Call && !is_dyncall(i) && !tail_call(i)) has_call_ = true;
     }
     static i32 park_reg(bool fp) { return fp ? V + i32(FS1) : i32(S0); }
     void load_stack_arg(i32 l, i32 k) {
@@ -341,7 +341,28 @@ class FuncGen : public LoadStoreGen<FuncGen> {
                     fold_reader(i, Fold::Operand);
             }
         compute_positions();
+        dyncall_points();
         build_intervals(compute_live_out());
+    }
+
+    // A dyncall changes a0, a1 and the registers of its arguments and results, and no other: the host keeps to that, also
+    // when its function calls back in. So it is no call to the allocator, but an instruction with registers of its own.
+    void dyncall_points() {
+        scratch_points_.clear(), alloc_scratch_.clear();
+        for (Inst* i : fixed_insts_) {
+            if (!is_dyncall(i) || i->dead) continue;
+            RegMask m = RegMask{3} << A0 | ((RegMask{1} << i->callee->dyncall_floats) - 1) << (V + i32(A0));
+            u32 n[3] = {};
+            for (Inst* o : i->ops)
+                if (i32 r = next_arg(is_fp(o->ty), n); r >= 0) m |= RegMask{1} << arg_reg(is_fp(o->ty), r);
+            if (n[2]) fatal("{}: a dyncall has more arguments than registers", codegen_fn);
+            // Just behind it: a value that it is the last to use can be in any of them, one that lives on in none.
+            const i32 at = pos_[i->id] + 1;
+            FixedPoint p{at, -1, m, 0};
+            if (i->ty != Ty::None && !uses_[i->id].empty()) p.exempt = i->id, p.exempt_regs = RegMask{1} << arg_reg(is_fp(i->ty), 0);
+            alloc_scratch_.push_back(p);
+            scratch_points_.push_back({at, m});
+        }
     }
 
     void layout_frame() {
@@ -905,7 +926,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
 
     void call(Inst* i) {
         if (!i->callee) fatal("internal: riscv64: call without a callee in {}", codegen_fn);
-        save_before_call(i);
+        if (calls(i)) save_before_call(i);
         Vec<PMove> moves;
         u32 n[3] = {};
         for (Inst* o : i->ops) {
@@ -921,15 +942,22 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             epilogue(false);
             return emit_jump_to(out_, i->callee, false, far_);
         }
-        emit_jump_to(out_, i->callee, true, far_);
-        vstate_ = 0;
         Inst* hi = next_inst(i);
         if (!hi || hi->op != Op::CallHi || hi->ops[0] != i || !live(hi)) hi = nullptr;
+        if (is_dyncall(i)) {
+            const bool fp = i->ty != Ty::None && is_fp(i->ty), fp_hi = hi && is_fp(hi->ty);
+            // The host writes the floating-point results that it has, read or not.
+            a_.ins32(dyncall(u32(i->callee->dyncall), n[0], u32(i->ty != Ty::None && !fp) + u32(hi && !fp_hi),
+                             n[1] || i->callee->dyncall_floats));
+        } else {
+            emit_jump_to(out_, i->callee, true, far_);
+        }
+        vstate_ = 0;
         Vec<PMove> results;
         if (i->ty != Ty::None && live(i)) results.push_back({loc_[i->id], result_reg(i, nullptr), i});
         if (hi) results.push_back({loc_[hi->id], result_reg(i, hi), hi});
         parallel(results);
-        restore_after_call(i);
+        if (calls(i)) restore_after_call(i);
     }
 
     // old = [a1]; [a1] = make(old): a byte or halfword goes through its aligned word (Zabha is not in RVA23).
