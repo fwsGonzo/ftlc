@@ -167,11 +167,30 @@ echo 'int c(int x) { return x; }' > relink/c.cpp
     for k in 1 2; do
         echo "extern \"C\" __attribute__((used)) int host_b$k(int x) { return x * $k; }" >> b.cpp; each b; link
     done
+    # the attribute alone is a change
+    sed -i 's/__attribute__((used)) int host_b1/__attribute__((root)) int host_b1/' b.cpp; each b; link
     grep -c 'went on' log; cp out resumed; rm -f run/ftlc/*.sock; link
     cmp out resumed && readelf -sW resumed | grep -o 'host_[ab][0-9]*$' | sort -u | tr '\n' ' '
+    readelf -sW resumed | grep -o '__ftl_entry.root.*'
     rm -f run/ftlc/*.sock
 ) > relink.log 2>&1
-check "relink" "$(cat relink.log)" $'1\nhost_a host_b host_b1 host_b2 '
+check "relink" "$(cat relink.log)" $'1\nhost_a host_b host_b1 host_b2 __ftl_entry.root.host_b1'
+# The attribute root: tests/host-root.sh runs such functions. It is for what the host can name, also on a declaration alone.
+cat > root.cpp <<'C'
+extern "C" [[ftlc::root]] int one(int);
+extern "C" int one(int x) { return x; }
+extern "C" __attribute__((used, root)) int two(int x) { return x; }
+extern "C" __attribute__((used)) int not_root(int x) { return x; }
+#if __has_attribute(root) && __has_cpp_attribute(ftlc::root)
+int main() {}
+#endif
+C
+"$cc" -Wall -Werror --host-callable root.cpp -o root > root.log 2>&1
+readelf -sW root 2>&1 | grep -o '__ftl_entry.root.*' | sort | tr '\n' ' ' >> root.log
+check "root" "$(cat root.log)" '__ftl_entry.root.one __ftl_entry.root.two '
+echo '__attribute__((root)) int mangled(int x) { return x; } int main() {}' > mangled.cpp
+"$cc" --host-callable mangled.cpp -o mangled > mangled.log 2>&1
+check "root without a name" "$(grep -c "'mangled' has the attribute 'root', but no name" mangled.log)" 1
 for o in -O0 -O2 -O3; do
     check "$o vector" "$(cat vector$o.log)" "$(cat want)"
     check "$o alloc" "$(cat alloc$o.log)" "780 0"

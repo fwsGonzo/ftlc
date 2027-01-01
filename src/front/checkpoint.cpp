@@ -58,7 +58,7 @@ void Parser::mark_checkpoint(Checkpoint& c) const {
     }
     for (const LexResult::HostAttr& r : lx_.host_attrs) {
         if (r.at >= c.at) break;
-        for (u32 v : {r.at, r.names[0], r.names[1], r.names[2]}) h.add_u64(v);
+        for (u32 v : {r.at, r.names[0], r.names[1], r.names[2], r.names[3]}) h.add_u64(v);
     }
     // These have no order.
     u64 sum = 0;

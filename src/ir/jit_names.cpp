@@ -257,13 +257,15 @@ struct JitNames {
     }
 
     // What the host calls: takes its arguments as the ABI has them and ends an exception f let out.
-    Function* entry(const Func* src, const HostSignature& s) {
-        if (auto it = entries.find(src); it != entries.end()) return it->second;
+    // A root is another one than the function's address, which the program itself may call too.
+    Function* entry(const Func* src, const HostSignature& s, bool root = false) {
+        if (auto it = entries.find(src); !root && it != entries.end()) return it->second;
         Function* f = irf_of(src);
         if (!f || (f->blocks.empty() && !f->undefined)) return nullptr;
         if (host_callable && f->naked_asm) return f;
         Function* w = arena().make<Function>();
-        w->name = "__ftl_entry." + f->name;
+        w->name = (root ? "__ftl_entry.root." : "__ftl_entry.") + f->name;
+        if (root) w->root_of = f;
         w->attrs |= FnAttr::NoInline;
         Glue g(mod, *w);
         Vec<Inst*> ops;
@@ -352,7 +354,7 @@ struct JitNames {
             g.b.make(Op::Ret, Ty::None);
         }
         mod.funcs.push_back(w);
-        entries.emplace(src, w);
+        if (!root) entries.emplace(src, w);
         return w;
     }
 
@@ -474,7 +476,7 @@ static void lower_native_names(const Program& prog, JitNames& names, const Vec<P
     for (auto [f, sym] : prog.jit_exports) {
         while (f->link) f = f->link;
         HostSignature s = host_signature(f);
-        Function* e = s.why.empty() ? names.entry(f, s) : nullptr;
+        Function* e = s.why.empty() ? names.entry(f, s, prog.root_exports.contains(sym)) : nullptr;
         if (!e) fatal(f->loc, "'{}' is a function the host can call by its name, but it {}", interner().name(sym),
                       s.why.empty() ? String("has no code") : s.why);
         names.mod.host_exports.push_back({e, String(interner().name(sym))});

@@ -239,7 +239,7 @@ u64 Kept::facts_of(const Function& f, u64 uid) const {
     h.add_u64(u64(f.writes_other) | u64(f.variadic) << 1 | u64(f.is_runtime) << 2 | u64(f.c_runtime) << 3 | u64(f.fnptr_thunk) << 4
               | u64(f.fnptr_unchecked) << 5 | u64(f.undefined) << 6 | u64(f.user_body) << 7 | u64(f.declared_inline) << 8
               | u64(f.in_class) << 9 | u64(f.tmpl_inst) << 10 | u64(f.always_inline) << 11 | u64(f.weak_inline) << 12
-              | u64(f.no_popcnt) << 13 | u64(f.reg_ret) << 15 | u64(f.ret_bool) << 16
+              | u64(f.no_popcnt) << 13 | u64(f.root_of != nullptr) << 14 | u64(f.reg_ret) << 15 | u64(f.ret_bool) << 16
               | u64(f.blocks.empty()) << 17 | u64(!f.section.empty()) << 18 | u64(&f == m_.main) << 19
               | u64(u8(f.allocator)) << 24 | u64(u8(f.dispatch_arg)) << 32 | u64(f.ret_align) << 40 | u64(u8(f.ret_ty)) << 48);
     h.add_u64(u64(f.fixed_params) << 32 | f.align).add_u64(u64(u32(f.address_arg)));

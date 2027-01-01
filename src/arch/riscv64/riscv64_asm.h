@@ -95,6 +95,7 @@ inline u32 fence_i() { return 0x100F; }
 inline u32 pause_hint() { return 0x0100000F; }
 inline u32 ecall() { return 0x73; }
 inline u32 ebreak() { return 0x00100073; }
+inline u32 stop() { return 0x7FF00073; }   // libriscv's: ends the host's call
 inline u32 nop() { return addi(ZR, ZR, 0); }
 constexpr u32 csr_fflags = 1, csr_frm = 2;
 inline u32 csrr(u32 rd, u32 csr) { return csr << 20 | 2 << 12 | rd << 7 | 0x73; }

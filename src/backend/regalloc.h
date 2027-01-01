@@ -154,6 +154,7 @@ struct RegAllocConfig {
     RegMask order_mask;
     RegMask clobber_mask;
     RegMask vector = 0;
+    f32 preserved_cost = 4;   // of each register that the function has to save for its caller
     bool own_slots = false;
     const Vec<i32>* clobbers = nullptr;
     const Vec<FixedPoint>* fixed_points = nullptr;

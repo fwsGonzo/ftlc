@@ -92,7 +92,6 @@ static i32 take_slot(Vec<i32>& slot_end, i32 from, i32 to) {
 }
 
 class LinearScan {
-    static constexpr f32 preserved_cost = 4;
    public:
     LinearScan(Vec<LiveInterval>& ivs, const RegAllocConfig& cfg, Vec<i32>& loc)
         : ivs_(ivs), cfg_(cfg), loc_(loc), base_n_(ivs.size()) {
@@ -280,7 +279,7 @@ class LinearScan {
             for (auto [h, w, edge] : ivs_[v].copies)
                 if (reg_[h] != reg_[v] || reg_[v] < 0) c += w * 0.5f;
         }
-        return c + preserved_cost * f32(__builtin_popcountll(used & ~cfg_.clobber_mask));
+        return c + cfg_.preserved_cost * f32(__builtin_popcountll(used & ~cfg_.clobber_mask));
     }
     bool mark_savable(const Vec<i32>& order) {
         if (!cfg_.clobbers || cfg_.clobbers->empty()) return false;
@@ -292,7 +291,7 @@ class LinearScan {
             const LiveInterval& iv = ivs_[v];
             if (!covers_clobber(v)) continue;
             bool can = iv.save_cost >= 0 && iv.parent < 0;
-            reg_cost[r] += can ? iv.save_cost : preserved_cost;
+            reg_cost[r] += can ? iv.save_cost : cfg_.preserved_cost;
             crossing |= RegMask{1} << r;
         }
         want_save_.assign(ivs_.size(), 0);
@@ -306,11 +305,11 @@ class LinearScan {
                 gain += limit - iv.save_cost;
         }
         for (i32 r = 0; r < 64; ++r)
-            if ((crossing >> r & 1) && reg_cost[r] < preserved_cost) gain += preserved_cost - reg_cost[r];
+            if ((crossing >> r & 1) && reg_cost[r] < cfg_.preserved_cost) gain += cfg_.preserved_cost - reg_cost[r];
         if (gain < 1) return false;
         for (i32 v : order) {
             i32 r = reg_[v];
-            if (r >= 0 && (crossing >> r & 1) && reg_cost[r] < preserved_cost) want_save_[v] = 1;
+            if (r >= 0 && (crossing >> r & 1) && reg_cost[r] < cfg_.preserved_cost) want_save_[v] = 1;
         }
         return true;
     }

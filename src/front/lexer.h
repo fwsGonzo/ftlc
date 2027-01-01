@@ -230,7 +230,7 @@ struct LexResult {
     Vec<Pair<u32, String>> pragma_targets;
     struct HostAttr {
         u32 at = 0;
-        u32 names[3] = {};
+        u32 names[4] = {};   // import_module, import_name, export_name; 1 for root
     };
     Vec<HostAttr> host_attrs;
     UnorderedSet<u64> weak_vars;

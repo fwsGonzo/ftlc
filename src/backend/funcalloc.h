@@ -829,6 +829,7 @@ class FuncAlloc {
         cfg.fixed_points = &alloc_scratch_;
         cfg.spill_at = opt_ ? &spill_at_ : nullptr;
         cfg.own_slots = f_.calls_setjmp;
+        if (f_.root_of) cfg.preserved_cost = 0;
         if (opt_) {
             compute_call_freq();
             split_info_.built = 0;

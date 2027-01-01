@@ -13,7 +13,13 @@ Experimental: a cross compiler, and a compiler that runs on RISC-V Linux itself.
   - a function pointer is an address that the host can call, between `0x401000` and `0x481000`;
   - a `std::vector` is its begin, end and end of storage, as in libstdc++ and libc++ (`std::vector<bool>` is not:
     it has one byte per element);
-  - vectors get their memory from `malloc` alone, which the program may define itself, for example as system calls.
+  - vectors get their memory from `malloc` alone, which the program may define itself, for example as system calls;
+  - `__attribute__((root))` or `[[ftlc::root]]` on an `extern "C"` function, which is then also `used`: what the host calls
+    by the function's name has no caller to return to. It does not save `ra` or the callee-saved registers, and ends with
+    libriscv's STOP instruction (`0x7ff00073`) in place of `ret`. A function that nothing else calls becomes a part of it.
+    The host must reset `sp` for a call, and restore all registers after a call that interrupts another one, as
+    `Machine::vmcall()` and `Machine::preempt()` do (not `preempt<Throw, false>()` on its own). Calls in the program, and
+    calls through the function's address by either side, are ordinary ones. `__has_attribute(root)` is 1 with this option.
 
   The other library types keep FTLC's layouts. `std::string` is libc++'s with the alternate string layout, and
   `std::string_view` is a pointer and a length: build libriscv with `-DRISCV_GUEST_STRING=libc++-fltc`. The rest, such as

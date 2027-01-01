@@ -816,8 +816,9 @@ struct Program {
     UnorderedMap<u32, u16> rt_fn_attrs;
     Func* main = nullptr;
     Vec<Func*> roots;
-    UnorderedMap<const Func*, Array<u32, 3>> host_names;
+    UnorderedMap<const Func*, Array<u32, 4>> host_names;   // LexResult::HostAttr::names
     Vec<Pair<Func*, u32>> jit_exports;       // (and what the host of --host-callable calls by name)
+    UnorderedSet<u32> root_exports;          // the names of those with the attribute root
     struct HostData {
         u32 name;
         Var* var;

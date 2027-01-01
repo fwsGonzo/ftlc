@@ -111,7 +111,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
 
    public:
     FuncGen(Function& f, const Module& m, FuncCode& out, const CodegenOptions& opts, bool far_calls)
-        : LoadStoreGen(f, m, opts.optimize), out_(out), a_(out.a), use_fp_(opts.frame_pointer), far_(far_calls), dbg_(opts.debug), no_rvv_(opts.no_rvv) {}
+        : LoadStoreGen(f, m, opts.optimize), out_(out), a_(out.a), use_fp_(opts.frame_pointer), fp_chain_(opts.frame_pointer), far_(far_calls), dbg_(opts.debug), no_rvv_(opts.no_rvv) {}
 
     void run() {
         compact_ids(f_);
@@ -134,7 +134,8 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     static constexpr i32 first_arg_reg = A0;
     FuncCode& out_;
     Rv64Asm& a_;
-    bool use_fp_, far_, dbg_, no_rvv_;
+    bool use_fp_, fp_chain_, far_, dbg_, no_rvv_;
+    bool keeps_fp_ = false;   // the caller's fp is in the frame
     u64 upper_ = 0, lower_ = 0;
     u32 vstate_ = 0;
     struct Table {
@@ -168,7 +169,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             if (i->op == Op::Alloca) align_ = max(align_, i->align()), alloca = true;
         }
         if (align_ > 16) use_fp_ = true;
-        may_tail_ = !alloca && !f_.calls_setjmp;
+        may_tail_ = !alloca && !f_.calls_setjmp && !f_.root_of;   // (a root ends with stop(), not at its ra)
         u32 n[3] = {};
         for (Ty t : f_.params) next_arg(is_fp(t), n);
         stack_params_ = n[2] > 0;
@@ -351,13 +352,15 @@ class FuncGen : public LoadStoreGen<FuncGen> {
             for (Inst* o : i->ops) next_arg(is_fp(o->ty), n);
             out_area = max<u64>(out_area, 8 * n[2]);
         }
-        for (u32 r = 8; r <= 27; ++r) {
+        // The host sets sp and ra for each call, and restores the registers of what the call interrupted.
+        for (u32 r = 8; r <= 27 && !f_.root_of; ++r) {
             if (r > 9 && r < 18) continue;
             if (used_mask_ >> r & 1) saved_int_.push_back(r);
             if (used_mask_ >> (V + r) & 1) saved_fp_.push_back(r);
         }
-        record_ = has_call_;
-        u64 saved = 8 * (saved_int_.size() + saved_fp_.size() + record_ + use_fp_);
+        const bool bare = f_.root_of && !needs_fp_ && !fp_chain_;
+        record_ = has_call_ && !bare, keeps_fp_ = use_fp_ && !bare;
+        u64 saved = 8 * (saved_int_.size() + saved_fp_.size() + record_ + keeps_fp_);
         u64 off = (out_area + 15) & ~u64{15};
         for (Inst* i : insts_of(f_)) {
             if (i->dead || i->op != Op::Alloca) continue;
@@ -402,7 +405,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     void save_regs(bool load) {
         i32 at = i32(upper_);
         if (record_) a_.ins(Mem{3, false, !load}.word(RA, SP, at -= 8));
-        if (use_fp_) a_.ins(Mem{3, false, !load}.word(FP, SP, at -= 8));
+        if (keeps_fp_) a_.ins(Mem{3, false, !load}.word(FP, SP, at -= 8));
         for (u32 r : saved_int_) a_.ins(Mem{3, false, !load}.word(r, SP, at -= 8));
         for (u32 r : saved_fp_) a_.ins(Mem{3, true, !load}.word(r, SP, at -= 8));
     }
@@ -423,6 +426,7 @@ class FuncGen : public LoadStoreGen<FuncGen> {
         a_.ins(slli(SP, SP, k));
     }
     void epilogue(bool ret_too = true) {
+        if (ret_too && f_.root_of) return a_.ins(stop());
         if (framed_) {
             if (align_ > 16) a_.ins(addi(SP, FP, -i32(upper_)));
             else add_off(SP, SP, i64(lower_));
@@ -440,10 +444,10 @@ class FuncGen : public LoadStoreGen<FuncGen> {
     void debug_frame() {
         out_.dbg = std::make_unique<FuncDebug>();
         FuncDebug& d = *out_.dbg;
-        d.has_cfi = true;
+        d.has_cfi = true, d.outermost = f_.root_of != nullptr;
         i16 at = 0;
         if (record_) d.saves.push_back({u8(RA), at = i16(at - 8)});
-        if (use_fp_) d.saves.push_back({u8(FP), at = i16(at - 8)});
+        if (keeps_fp_) d.saves.push_back({u8(FP), at = i16(at - 8)});
         for (u32 r : saved_int_) d.saves.push_back({u8(r), at = i16(at - 8)});
         for (u32 r : saved_fp_) d.saves.push_back({u8(32 + r), at = i16(at - 8)});
         if (f_.decl_line) d.lines.push_back({0, f_.decl_line}), last_line_ = f_.decl_line;

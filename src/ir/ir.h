@@ -568,6 +568,7 @@ struct Function {
     };
     ThinVec<ArgPiece> arg_pieces;
     ThinVec<Function*> fnptr_table;
+    const Function* root_of = nullptr;   // only an emulator's host enters it, to call this one: no caller's registers to keep
     Vec<Vec<u8>> local_consts;
     ThinVec<i32> local_const_globals;
     ThinVec<u32> lines;
@@ -607,7 +608,7 @@ struct Function {
     }
 };
 #ifndef FTL_CHECKED
-static_assert(sizeof(void*) != 8 || sizeof(Function) == 552 + 2 * sizeof(String), "Function: 600 bytes (ftlc)");
+static_assert(sizeof(void*) != 8 || sizeof(Function) == 560 + 2 * sizeof(String), "Function: 608 bytes (ftlc)");
 #endif
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Inst*) { return usize(f.next_id); }
 [[nodiscard, gnu::always_inline]] inline usize id_count(const Function& f, const Block*) { return f.blocks.size(); }

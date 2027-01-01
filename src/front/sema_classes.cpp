@@ -710,8 +710,8 @@ u16 Parser::declaration_attrs(Func* f, usize from, usize to) {
     if (target_has_host_names || fn_slots())
         for (const LexResult::HostAttr& h : lx_.host_attrs) {
             if (h.at < from || h.at > a.at) continue;
-            Array<u32, 3>& names = prog_.host_names[f];
-            for (int k = 0; k < 3; ++k) names[k] = h.names[k] ? h.names[k] : names[k];
+            Array<u32, 4>& names = prog_.host_names[f];
+            for (int k = 0; k < 4; ++k) names[k] = h.names[k] ? h.names[k] : names[k];
             if (names[2] && std::ranges::find(prog_.roots, f) == prog_.roots.end()) {
                 prog_.roots.push_back(f), use(f);
                 if (target_os_windows)

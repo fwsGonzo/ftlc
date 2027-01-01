@@ -33,7 +33,7 @@ void lower_host_names(const Program& prog, Module& mod, Function* (*irf_of)(cons
     sort(named, [](const auto& a, const auto& b) { return a.first->name < b.first->name; });
     auto text = [](u32 sym) { return String(interner().name(sym - 1)); };
     for (auto [irf, f] : named) {
-        const Array<u32, 3>& names = prog.host_names.at(f);
+        const Array<u32, 4>& names = prog.host_names.at(f);
         auto number = [](const Type* t) { return t->is_scalar() && t->size <= 8; };
         bool numbers =
             (f->ty->base->kind == TypeKind::Void || number(f->ty->base)) && std::ranges::all_of(f->ty->params, number);

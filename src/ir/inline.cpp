@@ -2797,6 +2797,9 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan, Kept* kept) {
                             ok = true, gs = kept;
                     }
                 }
+                // A root saves no registers: its function is best a part of it, if nothing else calls that.
+                const bool root_body = !vector_only && g == f->root_of && !recursive[gi] && !has_musttail(*g) && sites(g) == 1;
+                ok |= root_body;
                 bool ai_chain = ai_wrapper[gi] && f->always_inline && gs <= ai_wrapper_limit;
                 if (!ok && !vector_only && (g->always_inline || ai_chain) && !recursive[gi] && gs <= always_attr_limit
                     && size < always_attr_caller_cap)
@@ -2887,7 +2890,7 @@ bool inline_calls(Module& m, bool vector_only, CallScan* scan, Kept* kept) {
                         limit = max(limit, sites(g) <= member_few_sites ? member_few_limit : member_loop_limit);
                     Facts::not_inlined(*f, *g, c, {gs, size, cap, limit, cold_inline_cost, recursive[gi] != 0, site_cold(), loop});
                 }
-                if (ok && !vector_only && m.optimize_size && !g->always_inline && !ai_chain && !vector
+                if (ok && !vector_only && m.optimize_size && !g->always_inline && !ai_chain && !vector && !root_body
                     && !intrinsic[gi]
                     && gs > cold_inline_cost && !(live_sites(g) == 1 && !recursive[gi]))
                     ok = false;

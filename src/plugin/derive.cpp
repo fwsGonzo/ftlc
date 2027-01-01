@@ -57,7 +57,7 @@ static void unknown_attribute_namespaces(const Vec<Token>& t, usize from, usize 
         if (d != 0 || !entry) continue;
         StringView ns = interner().name(t[k].sym);
         if (ns == "gnu" || ns == "__gnu__" || ns == "clang" || ns == "_Clang" || ns == "msvc" || ns == "omp"
-            || ns == "riscv" || ns == "nv" || Plugin::find(ns))
+            || ns == "riscv" || ns == "nv" || ns == "ftlc" || Plugin::find(ns))
             continue;
         warning(Warn::Attributes, t[k].loc(), "unknown attribute namespace `{}` (no plugin of that name): ignored",
                 String(ns));

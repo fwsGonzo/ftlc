@@ -1417,7 +1417,13 @@ void Parser::find_host_symbols() {
         if (auto it = prog_.host_names.find(f); it != prog_.host_names.end() && it->second[2]) {
             Func* to = f;
             while (to->link) to = to->link;
-            if (to->body && c_name(f) && !(f->attrs & FnAttr::Internal)) add(f, asm_name(f));
+            const bool named = c_name(f) && !(f->attrs & FnAttr::Internal);
+            if (it->second[3] && !named)
+                fatal(f->loc, "'{}' has the attribute 'root', but no name the host could call it by: declare it extern \"C\"",
+                      interner().name(f->name));
+            if (!to->body || !named) continue;
+            add(f, asm_name(f));
+            if (it->second[3]) prog_.root_exports.insert(asm_name(f));
         }
     prog_.host_names.clear();
     if (!parse_setup.keep) return;
