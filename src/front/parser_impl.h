@@ -3915,6 +3915,12 @@ class Parser : TokenCursor, ParseState, SoftState {
         return cxx() && !in_runtime()
             && (unit_no_char8 && tu_count_ < unit_no_char8->size() ? (*unit_no_char8)[tu_count_] : lex_options.no_char8);
     }
+    // Whether a local static's initialization locks its guard. (The library's always does: all units share it.)
+    bool threadsafe_statics() const {
+        if (!cxx() || in_runtime()) return true;
+        return unit_threadsafe_statics && tu_count_ < unit_threadsafe_statics->size() ? (*unit_threadsafe_statics)[tu_count_]
+                                                                                       : lex_options.threadsafe_statics;
+    }
     [[gnu::always_inline]] bool contract_token(usize k) const {
         return toks_[k].kind == Tok::Ident && (toks_[k].sym == S_pre || toks_[k].sym == S_post) && toks_[k + 1].kind == Tok::LParen;
     }

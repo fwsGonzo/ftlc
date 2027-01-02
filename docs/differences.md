@@ -14,6 +14,8 @@ does not support gives one error (the few noted below throw at run time instead)
 - A missing system header (`<sys/...>`, `<linux/...>` ...) is read as empty; `__has_include` gives 0.
 - `-f` options are a fixed list: an unknown one is an error. `-ffast-math` has no effect.
 - `-fno-exceptions` and `-fno-rtti` only leave their feature macros (`__cpp_exceptions`, `__cpp_rtti` ...) undefined.
+- `-fno-threadsafe-statics` applies to the local statics of the files compiled with it. Those in FTLC's own library keep
+  their lock.
 - Any `-mavx512*` flag enables AVX-512 F, BW, DQ and VL together.
 - Executables load at a fixed address on Linux unless linked with `-pie` (also `-static-pie`, `-Wl,-pie`), which
   makes a static PIE, loaded at a random address. `-fPIE` and `-fPIC` alone only define the macros. On Windows the

@@ -112,6 +112,7 @@ bool fcommon = false;
 const Vec<u8>* unit_contracts = nullptr;
 const Vec<u8>* unit_common = nullptr;
 const Vec<u8>* unit_no_char8 = nullptr;
+const Vec<u8>* unit_threadsafe_statics = nullptr;
 Vec<Pair<String, String>> macro_prefix_map;
 Vec<Pair<u32, String>> unit_base_files;
 u32 first_non_keyword_sym() { return first_ident_id; }

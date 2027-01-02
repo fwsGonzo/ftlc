@@ -388,7 +388,7 @@ const char* changed_last(IncludePlan& plan, Vec<Unit>& units) {
     for (usize k = 0; k < split; ++k)
         if (to[k] != k) return "the files have another order now";
     permute(units, to), permute(now.units, to), permute(plan.units, to), permute(Ftl::load_unit_dirs, to);
-    for (const Vec<u8>* v : {Ftl::unit_common, Ftl::unit_contracts, Ftl::unit_no_char8})
+    for (const Vec<u8>* v : {Ftl::unit_common, Ftl::unit_contracts, Ftl::unit_no_char8, Ftl::unit_threadsafe_statics})
         if (v) permute(const_cast<Vec<u8>&>(*v), to);
     for (usize k = split + 1; k < units.size() && !stand && !contains(changed, now.units[split].id); ++k)
         if (contains(changed, now.units[k].id)) stand = k;

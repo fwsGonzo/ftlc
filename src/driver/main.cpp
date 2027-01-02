@@ -221,6 +221,7 @@ WpArgs expand_wp_options(int argc, char** argv) {
 
 struct LinkFlags {
     bool exceptions = true, rtti = true;
+    bool threadsafe_statics = true;
     bool strict_aliasing = true;
     bool delete_null_checks = true;
     bool wrapv = false;
@@ -460,6 +461,7 @@ constexpr Pair<const char*, const char*> help_topics[] = {
      "-funsigned-char\tplain char is unsigned\n"
      "-fwrapv\tsigned overflow wraps around\n"
      "-fno-strict-aliasing\taccesses through other types may alias\n"
+     "-fno-threadsafe-statics\tinitialize local statics without a lock\n"
      "-fstrict-std\tgive libstdc++'s hash values and glibc's random\n"
      "\tnumber sequence (the standard leaves both open)\n"
      "-fno-gnuc-macros\tdo not define __GNUC__ and the other GCC macros\n"
@@ -850,7 +852,7 @@ constexpr AcceptedOption accepted_f_options[] = {
     {"-f[no-]reciprocal-math"}, {"-f[no-]unsafe-math-optimizations"}, {"-f[no-]math-errno"}, {"-ffp-contract=*"},
     {"-f[no-]trapping-math"}, {"-fexcess-precision=*"},
     {"-f[no-]asynchronous-unwind-tables"}, {"-f[no-]unwind-tables"},
-    {"-f[no-]threadsafe-statics"}, {"-fconcepts"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
+    {"-fconcepts"}, {"-fcoroutines"}, {"-fno-short-enums"}, {"-fhosted"},
     {"-fcontracts-client-check=none"}, {"-fcontracts-definition-check=on"}, {"-f[no-]contract-checks-outlined"},
     {"-f[no-]contract-disable-optimized-checks"}, {"-f[no-]contracts-conservative-ipa"},
     {"-fstrong-eval-order"}, {"-fstrong-eval-order=all"}, {"-fsigned-bitfields"}, {"-fuse-cxa-atexit"},
@@ -1099,6 +1101,7 @@ Options parse_args(int argc, char** argv) {
             o.predefs += "#undef __GNUC__\n#undef __GNUC_MINOR__\n#undef __GNUC_PATCHLEVEL__\n#undef __GNUG__\n"
                          "#undef __GXX_ABI_VERSION\n#undef __GNUC_STDC_INLINE__\n#undef __GNUC_GNU_INLINE__\n";
         else if (f_switch("exceptions", o.link.exceptions) || f_switch("rtti", o.link.rtti)
+                 || f_switch("threadsafe-statics", o.link.threadsafe_statics)
                  || f_switch("strict-aliasing", o.link.strict_aliasing)
                  || f_switch("delete-null-pointer-checks", o.link.delete_null_checks) || f_switch("wrapv", o.link.wrapv)
                  || f_switch("strict-overflow", o.link.wrapv, false) || f_switch("rounding-math", o.link.rounding_math)
@@ -2057,6 +2060,7 @@ struct LinkFlagField {
 };
 constexpr LinkFlagField link_flag_fields[] = {
     {"noexcept", &LinkFlags::exceptions, true},   {"nortti", &LinkFlags::rtti, true},
+    {"nots", &LinkFlags::threadsafe_statics, true},
     {"nosa", &LinkFlags::strict_aliasing, true}, {"nonull", &LinkFlags::delete_null_checks, true},
     {"wrapv", &LinkFlags::wrapv, false},         {"frm", &LinkFlags::rounding_math, false},
     {"uchar", &LinkFlags::unsigned_char, false}, {"debug", &LinkFlags::debug, false},
@@ -2070,6 +2074,7 @@ constexpr LinkFlagField link_flag_fields[] = {
 void code_flags(const Options& opt) {
     const LinkFlags& l = opt.link;
     Ftl::lex_options.exceptions = l.exceptions, Ftl::lex_options.rtti = l.rtti;
+    Ftl::lex_options.threadsafe_statics = l.threadsafe_statics;
     Ftl::lex_options.optimize = opt.opt_level > 0, Ftl::lex_options.optimize_size = opt.opt_level == 2, Ftl::lex_options.hardened = l.hardened;
     Ftl::stack_protector = Ftl::target_has_stack_protector ? (l.ssp_all ? 3 : l.ssp_strong ? 2 : l.ssp ? 1 : 0) : 0;
     Ftl::native_object = opt.native_object;
@@ -2261,6 +2266,7 @@ Unit unit_from_source(const Options& opt, const char* path, const Vec<String>* d
     // (An object keeps its source: the link must read it as it was compiled.)
     if (u.cxx && !opt.link.exceptions) u.predefs.insert(0, "#undef __cpp_exceptions\n#undef __EXCEPTIONS\n");
     if (u.cxx && !opt.link.rtti) u.predefs.insert(0, "#undef __cpp_rtti\n#undef __GXX_RTTI\n");
+    if (u.cxx && !opt.link.threadsafe_statics) u.predefs.insert(0, "#undef __cpp_threadsafe_static_init\n");
     if (u.cxx && Ftl::lex_options.no_char8) u.no_char8 = true, u.predefs.insert(0, "#undef __cpp_char8_t\n#undef __cpp_lib_char8_t\n");
     u.c_stdc_version = opt.c_stdc_version, u.c_before_c23 = opt.c_before_c23, u.gnu89_inline = opt.gnu89_inline;
     u.x87_long_double = i8(opt.x87_long_double), u.zmm = opt.zmm, u.macro_prefix_map = opt.macro_prefix_map;
@@ -3235,7 +3241,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     bool cxx = false;
     bool mixed = false;
     bool deferred = false;
-    Vec<u8> unit_langs, unit_common, unit_contracts, unit_no_char8;
+    Vec<u8> unit_langs, unit_common, unit_contracts, unit_no_char8, unit_threadsafe_statics;
     String main_text;
     bool hygiene = false;
     bool every_header = false;
@@ -3274,7 +3280,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 Ftl::fatal("'%s' and '%s' disagree on -fgnu89-inline: FTLC links all C units with one inline rule",
                            name(u), name(*first_c));
             unit_langs.push_back(u.cxx), unit_common.push_back(u.link.common), unit_contracts.push_back(u.contracts);
-            unit_no_char8.push_back(u.no_char8);
+            unit_no_char8.push_back(u.no_char8), unit_threadsafe_statics.push_back(u.link.threadsafe_statics);
             cxx |= u.cxx;
             if (!opt.level_given) opt.opt_level = max(opt.opt_level, u.opt_level);
             u.scan = scan_text(u.src, false);
@@ -3286,6 +3292,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
                 if (u.link.*f.flag != LinkFlags{}.*f.flag) opt.link.*f.flag = u.link.*f.flag;
         }
         opt.link.exceptions = opt.link.rtti = true;   // (only macros: each file's own predefs undefine them)
+        opt.link.threadsafe_statics = std::ranges::contains(unit_threadsafe_statics, 1);   // (after the last unit)
         code_flags(opt);
         static String first_name;   // (a relink moves the units)
         first_name = u0.shown.empty() ? u0.path : u0.shown;
@@ -3402,6 +3409,7 @@ int compile(Options& opt, Vec<Unit>* units, const char* object) {
     Ftl::fcommon = opt.link.common, Ftl::unit_common = unit_common.empty() ? nullptr : &unit_common;
     Ftl::unit_contracts = unit_contracts.empty() ? nullptr : &unit_contracts;
     Ftl::unit_no_char8 = unit_no_char8.empty() ? nullptr : &unit_no_char8;
+    Ftl::unit_threadsafe_statics = unit_threadsafe_statics.empty() ? nullptr : &unit_threadsafe_statics;
     Ftl::macro_prefix_map = opt.macro_prefix_map;
     if (!Ftl::target_is_x64 && x87_long_double) Ftl::fatal("-fx87-long-double: the x87 80-bit type exists on x86-64 only");
 

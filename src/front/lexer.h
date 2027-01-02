@@ -360,6 +360,7 @@ struct LexOptions {
     bool spellings = false;
     bool plugin_trace = false;
     bool no_char8 = false;   // u8 literals are char: before C++20, or -fno-char8_t
+    bool threadsafe_statics = true;
     u8 contracts = 0;
     u32 defer_line = 0;
     const Vec<u8>* unit_langs = nullptr;
@@ -424,6 +425,7 @@ extern bool fcommon;
 extern const Vec<u8>* unit_contracts;
 extern const Vec<u8>* unit_common;
 extern const Vec<u8>* unit_no_char8;
+extern const Vec<u8>* unit_threadsafe_statics;
 extern Vec<Pair<String, String>> macro_prefix_map;
 extern Vec<Pair<u32, String>> unit_base_files;
 void lex(StringView src, LexResult& out, bool lazy_bodies = false,

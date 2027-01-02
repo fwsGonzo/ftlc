@@ -1844,6 +1844,7 @@ struct Preprocessor {
             macros.erase(interner().intern("__GXX_RTTI"));
             macros.erase(interner().intern("__cpp_rtti"));
         }
+        if (lex_options.cxx && !lex_options.threadsafe_statics) macros.erase(interner().intern("__cpp_threadsafe_static_init"));
         if (x87_long_double) int_macro("__FTL_X87_LONG_DOUBLE", 1);
         if (!lex_options.cxx && gnu89_inline) {
             macros.erase(interner().intern("__GNUC_STDC_INLINE__"));

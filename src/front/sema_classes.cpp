@@ -8907,7 +8907,8 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
     g->tls = guard->tls = tls;
     note_section(g, ds.from, pos_);
     if (ds.is_constinit) constinit_vars_.insert(g);
-    guard->lazy_guard = tls;
+    const bool locked = !tls && threadsafe_statics();
+    guard->lazy_guard = !locked;
     if (!static_seq_) static_seq_ = new_global("__ftl_static_seq", long_type);
     declare(name, EntryKind::Var, g, 0, loc);
     fn_statics_.push_back({fn_, name, g});
@@ -8922,7 +8923,7 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
             if (live.size() > at && live[at].v == guard) live.erase(live.begin() + at);
         }
     } drop{live_, live_.size(), guard};
-    if (cxx() && !tls) {
+    if (cxx() && locked) {
         guard->rare.own().cleanup = rt("__ftl_guard_abort");
         live_.push_back({guard, depth(), false, true});
     }
@@ -9082,9 +9083,9 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
     if (Expr* t = flush_temps(tm)) c = comma(c, t);
     Stmt* s = mk_stmt(StmtKind::If, loc);
     Expr* seen = var_ref(guard, loc);
-    if (target_weakly_ordered && !tls)
+    if (target_weakly_ordered && locked)
         seen = asm_expr(AsmOp::AtomicLoad, 8, {int_lit(0, long_type), cast(addr_of(seen), long_type)}, loc);
-    s->expr = bin(tls ? ExprKind::Eq : ExprKind::Le, int_type, seen, int_lit(0, long_type));
+    s->expr = bin(locked ? ExprKind::Le : ExprKind::Eq, int_type, seen, int_lit(0, long_type));
     if (tls) {
         Expr* seq = comma(
             c,
@@ -9093,6 +9094,15 @@ Stmt* Parser::static_local(u32 name, Type* ty, SrcLoc loc, const DeclSpec& ds, u
             )
         );
         s->body = expr_stmt(comma(seq, assign(var_ref(guard, loc), var_ref(static_seq_, loc))), loc);
+    } else if (!locked) {
+        // (The count of all statics is shared: two threads can initialize different ones.)
+        Expr* seq = int_lit(1, long_type, loc);
+        if (observable_dtor) {
+            Expr* at = cast(addr_of(var_ref(static_seq_, loc)), long_type);
+            Expr* old = asm_expr(AsmOp::AtomicXadd, 8, {int_lit(0, long_type, loc), at, seq}, loc);
+            seq = binary(ExprKind::Add, old, int_lit(1, long_type, loc), loc);
+        }
+        s->body = expr_stmt(comma(c, assign(var_ref(guard, loc), seq)), loc);
     } else {
         Stmt* claim = mk_stmt(StmtKind::If, loc);
         claim->expr = rt_call(HookId::rt_guard_acquire, {addr_of(var_ref(guard, loc))}, loc);

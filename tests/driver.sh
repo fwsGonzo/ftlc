@@ -107,5 +107,14 @@ if command -v ar > /dev/null; then
         "$cc" useadd.o add.a -o useadd 2>> log && ./useadd; check archive-asm $? 0
     fi
 fi
+# -fno-threadsafe-statics: no lock, in the files compiled with it only
+st=$here/statics
+for o in -O0 -O3; do
+    "$cc" $o -fno-threadsafe-statics "$st/once.cpp" -o once 2> log && ./once; check statics-unlocked$o $? 0
+    "$cc" $o -fno-threadsafe-statics -fthreadsafe-statics -DLOCKED "$st/once.cpp" -o once 2> log && ./once; check statics-locked$o $? 0
+    "$cc" $o -fno-threadsafe-statics -c "$st/off.cpp" -o soff.o 2> log; "$cc" $o -c "$st/on.cpp" -o son.o 2>> log
+    "$cc" $o soff.o son.o -o race 2>> log && ./race; check statics-objects$o $? 12
+    "$cc" $o son.o soff.o -o race 2>> log && ./race; check statics-objects-swapped$o $? 12
+done
 echo "$pass passed, $fail failed"
 [ $fail -eq 0 ]
